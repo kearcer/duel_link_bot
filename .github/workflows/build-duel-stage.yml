@@ -55,6 +55,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path $package | Out-Null
           Copy-Item "dist\duel_stages.exe" $package -Force
           Copy-Item "run_duel_stage.bat" $package -Force
+          Copy-Item "auto_workflow.bat" $package -Force
+          Copy-Item "auto_workflow_config.bat.example" $package -Force
+          Copy-Item "register_auto_workflow_task.ps1" $package -Force
           Copy-Item "requirements.txt" $package -Force
           Copy-Item "README.md" $package -Force
           Copy-Item "ROI_DB" $package -Recurse -Force

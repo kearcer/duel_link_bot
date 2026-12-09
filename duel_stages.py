@@ -537,7 +537,7 @@ ENTRY_ACTIONS = (
     ("传送门人物界面_决斗", "传送门人物界面_决斗", None),
     ("传送门人物界面_超速决斗", "传送门人物界面_超速决斗", None),
 
-    # “决斗/超速决斗”既可作为已知状态标识，也可在手动决斗阶段作为启动入口。
+    # “决斗/超速决斗”仅在手动决斗阶段作为启动入口；自动阶段只识别、不点击。
     ("决斗", "决斗", None),
     ("超速决斗", "超速决斗", None),
 )
@@ -549,6 +549,7 @@ def enter_auto_duel(
     extra_pre_actions=(),
     auto_duel_negative_is_exit=False,
     manual_duel_start=False,
+    repeat_auto_duel_click_until_hidden=False,
 ):
     """
     三个 Stage 共用的“进入自动决斗”处理器。
@@ -558,7 +559,8 @@ def enter_auto_duel(
       - 有点击 ROI 就点击；
       - 有 return_result 就立即返回；
       - 没有 return_result 就重新截图继续匹配；
-      - “决斗”这种 click_name=None 的状态只确认页面，不点击。
+      - 自动阶段遇到“决斗/超速决斗”只确认页面，不点击；
+        手动阶段才点击对应入口并返回 ENTRY_MANUAL_DUEL_STARTED。
 
     idle_timeout：
       - None：持续等待，直到自动决斗启动或命中资源不足。
@@ -570,11 +572,20 @@ def enter_auto_duel(
             - 每个元素为 (用于识别的 ROI, 匹配后要点击的 ROI)。
     """
     last_activity = time.monotonic()
+    auto_duel_button_clicked = False
 
     while True:
         screen = capture_screen()
         handled = False
         handled_click_name = None
+
+        if (
+            repeat_auto_duel_click_until_hidden
+            and auto_duel_button_clicked
+            and not match_roi("自动决斗", screen)
+        ):
+            logger.info("[Entry] 自动决斗按钮已消失，继续后续流程")
+            return ENTRY_AUTO_STARTED
 
         if auto_duel_negative_is_exit and match_roi("自动决斗_负样本", screen):
             logger.info("[Entry] 命中：自动决斗_负样本")
@@ -600,12 +611,23 @@ def enter_auto_duel(
                 click_name = detect_name
                 handled_click_name = click_name
                 handled_result = ENTRY_MANUAL_DUEL_STARTED
+            elif detect_name in ("决斗", "超速决斗"):
+                click_name = None
+                handled_click_name = None
+                handled_result = None
+                logger.info("[Entry] 当前为自动决斗流程，不点击手动入口：%s", detect_name)
 
             if click_name is not None:
                 logger.info("[Entry] %s -> %s", detect_name, click_name)
                 click_roi_center(click_name)
 
             if handled_result is not None:
+                if (
+                    repeat_auto_duel_click_until_hidden
+                    and detect_name == "自动决斗"
+                ):
+                    auto_duel_button_clicked = True
+                    break
                 return handled_result
 
             # 一轮只处理一个状态；处理后重新截图再判断。
@@ -859,6 +881,28 @@ def start_stage(number):
 
     network_recoveries = 0
     logger.info("[Stage%s] 开始", number)
+
+    screen = capture_screen()
+    if match_roi("登录界面", screen):
+        logger.info("[Stage%s] 启动时检测到登录界面，点击开始游戏", number)
+        click_roi_center("登录界面")
+        time.sleep(10)
+
+    if is_main_page(restart_on_activity=True):
+        return True
+
+    screen = capture_screen()
+    if match_roi("退出", screen):
+        logger.info("[Stage%s] 启动时检测到退出按钮，尝试点击", number)
+        click_roi_center("退出")
+
+    time.sleep(3)
+    screen = capture_screen()
+    x = screen.width // 2
+    y = screen.height // 2
+    logger.info("[Stage%s] 启动时点击屏幕中心 (%s, %s)", number, x, y)
+    run_adb("shell", "input", "tap", str(x), str(y))
+    time.sleep(POLL_INTERVAL)
 
     if is_main_page(restart_on_activity=True):
         return True
@@ -1464,16 +1508,28 @@ def run_stage_5():
 
 
 STAGE7_POST_TERMINALS = (("活动_决斗之路", POST_DUEL_ROAD_PAGE),)
-STAGE7_POST_ACTIONS = (("活动_决斗之路_决斗结果_好", "活动_决斗之路_决斗结果_好"),)
+STAGE7_POST_ACTIONS = (
+    ("活动_决斗之路_决斗结果_好", "活动_决斗之路_决斗结果_好"),
+    ("活动_决斗之路_决斗结果_轮盘加成好", "活动_决斗之路_决斗结果_轮盘加成好"),
+    ("活动_决斗之路_决斗结果_轮盘加成好1", "活动_决斗之路_决斗结果_轮盘加成好1"),
+    ("活动_决斗之路_决斗结果_轮盘加成倍率好", "活动_决斗之路_决斗结果_轮盘加成倍率好"),
+)
 
 
 def click_stage_7_action(action_name):
+    action_clicked = False
+
     while True:
         screen = capture_screen()
 
         if match_roi(action_name, screen):
             logger.info("[Stage7] 点击%s", action_name)
             click_roi_center(action_name)
+            action_clicked = True
+            continue
+
+        if action_clicked:
+            logger.info("[Stage7] %s 已消失，继续后续流程", action_name)
             return
 
         if match_roi("人物对话界面识别", screen):
@@ -1500,7 +1556,10 @@ def run_stage_7():
         click_stage_7_action("活动_决斗之路_决斗")
         click_stage_7_action("活动_决斗之路_决斗_困难")
 
-        entry_result = enter_auto_duel(idle_timeout=None)
+        entry_result = enter_auto_duel(
+            idle_timeout=None,
+            repeat_auto_duel_click_until_hidden=True,
+        )
 
         if entry_result == ENTRY_NO_RESOURCE:
             logger.info("[Stage7] 检测到资源不足/决斗宝珠不足，等待返回主页面")
@@ -1646,7 +1705,15 @@ def main():
     parser.add_argument("--adb", default=ADB)
     parser.add_argument("--device", help="ADB 设备序列号；默认自动发现在线设备")
     parser.add_argument("--db", type=Path, default=DB)
+    parser.add_argument(
+        "--once",
+        action="store_true",
+        help="执行指定阶段后退出，不等待按键或进入交互菜单",
+    )
     args = parser.parse_args()
+
+    if args.once and args.stage is None:
+        parser.error("--once requires a stage number")
 
     ADB = args.adb
     DEVICE = args.device
@@ -1664,6 +1731,9 @@ def main():
     )
 
     wait_until_device_ready()
+
+    if args.once:
+        return 0 if run_selected_stage(args.stage) else 1
 
     pending_stage = args.stage
 
@@ -1684,4 +1754,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main() or 0)

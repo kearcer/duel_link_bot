@@ -5,10 +5,10 @@
     "height": 1280
   },
   "roi": {
-    "x": 457,
-    "y": 1089,
-    "width": 170,
-    "height": 49
+    "x": 462,
+    "y": 1092,
+    "width": 161,
+    "height": 40
   },
   "type": "template",
   "threshold": 0.85,

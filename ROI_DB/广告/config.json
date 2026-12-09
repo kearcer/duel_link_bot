@@ -1,0 +1,22 @@
+{
+  "name": "广告",
+  "base_resolution": {
+    "width": 720,
+    "height": 1280
+  },
+  "roi": {
+    "x": 326,
+    "y": 1099,
+    "width": 66,
+    "height": 54
+  },
+  "type": "template",
+  "threshold": 0.85,
+  "click": {
+    "mode": "center",
+    "x": 359,
+    "y": 1126
+  },
+  "scene": "",
+  "tags": []
+}

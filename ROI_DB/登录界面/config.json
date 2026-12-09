@@ -1,0 +1,22 @@
+{
+  "name": "登录界面",
+  "base_resolution": {
+    "width": 720,
+    "height": 1280
+  },
+  "roi": {
+    "x": 270,
+    "y": 863,
+    "width": 143,
+    "height": 36
+  },
+  "type": "template",
+  "threshold": 0.85,
+  "click": {
+    "mode": "center",
+    "x": 341,
+    "y": 881
+  },
+  "scene": "",
+  "tags": []
+}

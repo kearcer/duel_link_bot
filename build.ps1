@@ -16,6 +16,9 @@ try {
   New-Item -ItemType Directory -Force -Path $package | Out-Null
   Copy-Item -LiteralPath (Join-Path $root "dist\duel_stages.exe") -Destination $package -Force
   Copy-Item -LiteralPath (Join-Path $root "run_duel_stage.bat") -Destination $package -Force
+  Copy-Item -LiteralPath (Join-Path $root "auto_workflow.bat") -Destination $package -Force
+  Copy-Item -LiteralPath (Join-Path $root "auto_workflow_config.bat.example") -Destination $package -Force
+  Copy-Item -LiteralPath (Join-Path $root "register_auto_workflow_task.ps1") -Destination $package -Force
   Copy-Item -LiteralPath (Join-Path $root "requirements.txt") -Destination $package -Force
   Copy-Item -LiteralPath (Join-Path $root "README.md") -Destination $package -Force
   Copy-Item -LiteralPath (Join-Path $root "ROI_DB") -Destination $package -Recurse -Force

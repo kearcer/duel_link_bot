@@ -1,0 +1,22 @@
+{
+  "name": "活动_决斗之路_决斗结果_轮盘加成好",
+  "base_resolution": {
+    "width": 720,
+    "height": 1280
+  },
+  "roi": {
+    "x": 292,
+    "y": 923,
+    "width": 123,
+    "height": 48
+  },
+  "type": "template",
+  "threshold": 0.85,
+  "click": {
+    "mode": "center",
+    "x": 353,
+    "y": 947
+  },
+  "scene": "",
+  "tags": []
+}
