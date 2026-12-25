@@ -1,0 +1,22 @@
+{
+  "name": "stage4结束标志",
+  "base_resolution": {
+    "width": 720,
+    "height": 1280
+  },
+  "roi": {
+    "x": 149,
+    "y": 843,
+    "width": 385,
+    "height": 69
+  },
+  "type": "template",
+  "threshold": 0.85,
+  "click": {
+    "mode": "custom",
+    "x": 565,
+    "y": 918
+  },
+  "scene": "",
+  "tags": []
+}

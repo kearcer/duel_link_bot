@@ -4,10 +4,42 @@
 
 ## 快速使用
 
+### 图形界面（Duel Stages Assistant v2.0）
+
+双击或运行以下命令即可打开桌面图形助手：
+
+```powershell
+.\run_duel_gui.bat
+```
+
+或通过 Python 直接启动：
+
+```powershell
+python .\duel_stages_gui.py
+# 或
+python .\duel_stages.py --gui
+```
+
+GUI 支持：
+- **标准模式**（Stage 1/2/3/4/6 一一列举）与 **活动模式**（Stage 5/7 可折叠展开）
+- **自定义组合循环**：自由添加/删除/排序任意阶段组合（含标准+活动混合编排）、自定义循环轮次（`0` 为无限）、轮间休眠分钟数、结束后自动关机
+- **运行监控**：实时运行状态机、耗时、循环进度、模拟器画面实时捕获及 ROI 匹配框与点击坐标叠加
+- **实时日志**：多视图过滤（全部/动作与点击/警告与错误/精简模式）、清空、导出、打开日志文件与自动滚动
+- **全局控制与设置**：随时暂停/继续/停止、自动网络异常恢复开关与上限配置、自动决斗负样本检测开关、一键连接 MuMu 与配置自动持久化
+
+### 命令行使用
+
 推荐从 GitHub Releases 下载最新的 `duel-stage-bot-*.zip`，解压后进入目录运行：
 
 ```powershell
 .\run_duel_stage.bat
+```
+
+也可以通过命令行直接执行自定义组合循环：
+
+```powershell
+python .\duel_stages.py --loop 1,2,4 --rounds 2 --rest 5
+python .\duel_stages.py --loop 1,5,7 --rounds 0 --rest 3
 ```
 
 手动双击或不带参数运行时，会提示选择 Stage 0–7；开机自动流程仍显式传入 `0`，直接执行 Stage 0，不等待选择。也可以直接指定阶段：
@@ -34,18 +66,19 @@
 
 ## Windows 登录后自动启动
 
-自动流程会启动 MuMu，通过 ADB 打开模拟器里的迅游，识别游戏入口并确认迅游明确显示该游戏“加速成功”，之后才允许启动 Duel Links、运行 Stage 0。先复制配置模板：
+自动流程会启动 MuMu，优先检测模拟器内是否安装 UU 加速器（`com.netease.uu`）：若已安装则打开 UU 加速器并在 UU 中加速且启动 Duel Links；若未安装 UU，则回退打开模拟器里的 Mclash（Clash Meta for Android）并开启代理服务后再启动 Duel Links，最后运行 Stage 0。先复制配置模板：
 
 ```powershell
 Copy-Item .\auto_workflow_config.bat.example .\auto_workflow_config.bat
 notepad .\auto_workflow_config.bat
 ```
 
-按实际环境修改 `MUMU_MANAGER`、`MUMU_INDEX`、`WORK_DIR` 和 ADB 参数。总控脚本使用 MuMuManager 启动指定安卓实例，而不是只打开模拟器管理器。迅游 Android 包名默认为 `cn.wsds.gamemaster`；游戏入口按 UI 控件识别，不再使用固定加速点击坐标。若游戏停在标题界面需要点击一次，将 `TAP_TITLE_SCREEN` 设为 `1`，并确认点击坐标正确。默认不执行标题点击。
+按实际环境修改 `MUMU_MANAGER`、`MUMU_INDEX`、`WORK_DIR` 和 ADB 参数。总控脚本使用 MuMuManager 启动指定安卓实例，而不是只打开模拟器管理器。UU 加速器包名默认为 `com.netease.uu`，Mclash Android 包名默认为 `com.github.metacubex.clash.meta`。若游戏停在标题界面需要点击一次，将 `TAP_TITLE_SCREEN` 设为 `1`，并确认点击坐标正确。默认不执行标题点击。
 
-迅游动画持续刷新导致 `could not get idle state` 时，会自动使用随附的 `tools\xunyou-ui-dump.jar` 获取当前 UI 快照，仍检查同样的游戏标题、成功文字和停止控件，不以固定等待代替成功判断。辅助程序单次运行上限 20 秒，不修改 Android 动画设置，也不需要手动安装 APK、Java 或下载依赖。修改辅助程序源码后，开发者可运行 `powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_xunyou_ui_dump.ps1` 重新生成 JAR；仅构建时需要 JDK，并下载固定版本的 Google D8 编译工具到 `build` 目录。
-
-游戏包名 `GAME_PACKAGE` 默认为 `jp.konami.duellinks`。`tools\ensure_xunyou_acceleration.ps1` 最多进行 3 轮 UI 检查，关闭已识别的热游推荐关闭控件，并进入游戏王详情；只有游戏标题、“加速成功”和停止加速控件同时存在才放行。未知广告、UI 获取失败或未确认加速时会报错停止，并尝试保存截图到 `%LOCALAPPDATA%\DuelLinkBot\logs`，不会直接启动游戏或 Stage 0。旧配置中的 `XUNYOU_ENTRY_X/Y`、`XUNYOU_LAUNCH_X/Y`、`XUNYOU_DETAILS_WAIT_SECONDS` 和 `XUNYOU_ACCEL_WAIT_SECONDS` 不再使用。加速确认后通过 ADB 启动游戏，最多等待约 40 秒确认游戏进入前台，再等待 `GAME_WAIT_SECONDS`（默认 40 秒）加载。执行 Stage 0 前会再次检查前台应用；检查失败会报错并停止。已有本地配置无需修改。
+游戏包名 `GAME_PACKAGE` 默认为 `jp.konami.duellinks`：
+- **优先 UU 加速器**：通过 `pm path` 检测到 `UU_PACKAGE` 已安装时，先启动 UU，再由 `tools\ensure_uu_acceleration.ps1` 自动处理弹窗/VPN 授权并在 UU 内点击加速或“打开游戏”启动 Duel Links，同时通过 `dumpsys activity services` 与 `dumpsys connectivity` 确认 `UUVpnService` 与 VPN `tun` 处于运行状态且游戏已进入前台。若 UU 未登录或加速/启动未确认，会报错停止并保存诊断截图到 `%LOCALAPPDATA%\DuelLinkBot\logs`。
+- **Mclash 回退**：当未安装或未配置 `UU_PACKAGE` 时，回退执行原有 Mclash 流程。`tools\ensure_mclash_proxy.ps1` 最多进行 3 轮启动与确认：优先通过 Mclash 自带的 `START_CLASH` 外部控制 Intent 启动代理服务，必要时回退到识别主界面“已停止/点此启动”卡片并点击，同时支持自动确认 Android VPN 授权弹窗；只有通过 `dumpsys activity services` 确认 `TunService`（且 VPN/tun 已连接）或 `ClashService` 处于前台运行状态后才放行，随后通过 ADB 启动游戏。
+- 确认加速/代理与游戏启动后，最多等待约 20–40 秒确认游戏进入前台，再等待 `GAME_WAIT_SECONDS`（默认 40 秒）加载。执行 Stage 0 前会再次检查前台应用；检查失败会报错并停止。
 
 先手动运行 `auto_workflow.bat` 验证完整启动流程。注册“当前用户登录时、延迟 15 秒、最高权限运行”的计划任务，需要在管理员 PowerShell 中执行：
 
@@ -53,7 +86,7 @@ notepad .\auto_workflow_config.bat
 powershell -ExecutionPolicy Bypass -File .\tools\register_auto_workflow_task.ps1
 ```
 
-该任务以当前登录用户的交互会话运行，以便模拟器和游戏显示在桌面上。自动流程通过 ADB 启动迅游 Android 应用并点击对应入口，然后在同一个终端中调用 `run_duel_stage.bat 0` 单次运行 Stage 0，并沿用同一个 ADB 路径和设备；不会另外弹出一个终端窗口。日志出现 `[4/4]` 和 `Starting Stage 0...` 表示已进入阶段执行；若未出现，请检查前面的错误或等待提示。不依赖向交互菜单管道输入按键，阶段结束后进程退出，不会停在菜单或 `pause`。
+该任务以当前登录用户的交互会话运行，以便模拟器和游戏显示在桌面上。自动流程会优先通过 ADB 启动 UU 加速器并在 UU 中加速且打开 Duel Links（若未安装 UU 则回退启动 Mclash 并开启代理服务后再启动 Duel Links），然后在同一个终端中调用 `run_duel_stage.bat 0` 单次运行 Stage 0，并沿用同一个 ADB 路径和设备；不会另外弹出一个终端窗口。日志出现 `[4/4]` 和 `Starting Stage 0...` 表示已进入阶段执行；若未出现，请检查前面的错误或等待提示。不依赖向交互菜单管道输入按键，阶段结束后进程退出，不会停在菜单或 `pause`。
 
 Windows 启动快捷方式使用 `tools\start_auto_workflow.ps1`，默认延迟 15 秒，再调用同一个总控脚本。启动日志保存在 `%LOCALAPPDATA%\DuelLinkBot\logs\startup-*.log`，包含标准输出、错误和退出码；运行期间终端显示日志路径，详细进度请查看日志。失败时窗口保留，按 Enter 后关闭。若工作目录暂不可用，入口最多等待 120 秒；不会在失败后自动重复执行游戏操作。快捷方式和计划任务只需启用一种，避免重复运行。
 

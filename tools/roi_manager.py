@@ -70,6 +70,7 @@ class ROIManager:
     def __init__(self, root: str | Path = "ROI_DB") -> None:
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
+        self._config_cache: dict[str, dict[str, Any]] = {}
 
     def path(self, name: str) -> Path:
         return self.root / _safe_name(name)
@@ -82,8 +83,13 @@ class ROIManager:
         )
 
     def load(self, name: str) -> dict[str, Any]:
+        cached = self._config_cache.get(name)
+        if cached is not None:
+            return cached
         with (self.path(name) / "config.json").open("r", encoding="utf-8") as stream:
-            return json.load(stream)
+            data = json.load(stream)
+        self._config_cache[name] = data
+        return data
 
     def get_config(self, name: str) -> dict[str, Any]:
         return self.load(name)
@@ -210,6 +216,7 @@ class ROIManager:
         if matcher_config:
             config["matcher"] = matcher_config
         (directory / "config.json").write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        self._config_cache.pop(name, None)
         return directory
 
 

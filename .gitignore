@@ -9,3 +9,4 @@ package/
 *.spec.bak
 *.log
 auto_workflow_config.bat
+ui_config.json
