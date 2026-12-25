@@ -38,7 +38,7 @@ jobs:
       - name: Validate entrypoint
         shell: pwsh
         run: |
-          python -m py_compile duel_stages.py tools\roi_manager.py tools\template_matcher.py tools\light_cyan_duelist_detector.py
+          python -m py_compile duel_stages.py duel_stages_gui.py tools\roi_manager.py tools\template_matcher.py tools\light_cyan_duelist_detector.py
           python duel_stages.py --help
 
       - name: Build executable
@@ -55,13 +55,14 @@ jobs:
           New-Item -ItemType Directory -Force -Path $package | Out-Null
           Copy-Item "dist\duel_stages.exe" $package -Force
           Copy-Item "run_duel_stage.bat" $package -Force
+          Copy-Item "run_duel_gui.bat" $package -Force
           Copy-Item "auto_workflow.bat" $package -Force
           Copy-Item "auto_workflow_config.bat.example" $package -Force
-          Copy-Item "register_auto_workflow_task.ps1" $package -Force
           Copy-Item "requirements.txt" $package -Force
           Copy-Item "README.md" $package -Force
           Copy-Item "ROI_DB" $package -Recurse -Force
           Copy-Item "tools" $package -Recurse -Force
+          Get-ChildItem -LiteralPath $package -Directory -Recurse -Filter "__pycache__" | Remove-Item -Recurse -Force
           Compress-Archive -Path "$package\*" -DestinationPath "$package.zip" -Force
           "PACKAGE_NAME=$package" | Out-File -FilePath $env:GITHUB_ENV -Append
 

@@ -156,15 +156,17 @@ $env:DEVICE="127.0.0.1:16384"
 
 ```text
 run_duel_stage.bat        # 阶段执行入口，Release 包中优先调用 duel_stages.exe
+run_duel_gui.bat          # 图形界面入口，Release 包中优先调用 duel_stages.exe --gui
 auto_workflow.bat         # 启动模拟器、游戏和 Stage 0 的总控入口
 auto_workflow_config.bat.example # 自动启动配置模板
-register_auto_workflow_task.ps1 # 注册登录时运行的计划任务
 duel_stages.py            # 阶段自动化主逻辑
+duel_stages_gui.py        # 桌面图形助手主界面
 requirements.txt          # 源码运行依赖
 duel_stages.spec          # PyInstaller 打包配置
 build.ps1                 # 本地打包脚本
 ROI_DB/                   # 已有 ROI 模板和配置
 tools/
+  register_auto_workflow_task.ps1 # 注册登录时运行的计划任务
   run_roi_tool.bat        # ROI 标注工具入口，不参与 CI exe 打包
   roi_tool.py             # ROI GUI 标注工具
   roi_manager.py          # ROI 配置读写和坐标缩放
@@ -184,9 +186,9 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 - `duel_stages.exe`
 - `run_duel_stage.bat`
+- `run_duel_gui.bat`
 - `auto_workflow.bat`
 - `auto_workflow_config.bat.example`
-- `register_auto_workflow_task.ps1`
 - `requirements.txt`
 - `tools/`
 - `ROI_DB/`
