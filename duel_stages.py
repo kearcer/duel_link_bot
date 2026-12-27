@@ -62,6 +62,7 @@ ENTRY_MANUAL_DUEL_STARTED = "MANUAL_DUEL_STARTED"
 POST_MAIN_PAGE = "MAIN_PAGE"
 POST_PORTAL_PAGE = "PORTAL_PAGE"
 POST_ARENA_DUEL_PAGE = "ARENA_DUEL_PAGE"
+POST_ARENA_HUB_PAGE = "ARENA_HUB_PAGE"
 POST_STAGE4_FINISHED = "STAGE4_FINISHED"
 POST_EVENT_DUEL_PAGE = "EVENT_DUEL_PAGE"
 POST_DUEL_ROAD_PAGE = "DUEL_ROAD_PAGE"
@@ -868,11 +869,13 @@ def is_legend_world_page(screen=None):
 
 
 def _dismiss_unexpected_close_modal(screen) -> bool:
-    """Detect centered blue '关闭' modal buttons (e.g. 活动卡组 / 物品弹窗) and dismiss them."""
+    """Detect centered blue modal confirm/close buttons (e.g. 关闭, 收取奖励/好) and dismiss them."""
     if screen is None:
         return False
 
-    for x1, y1, x2, y2 in ((150, 820, 570, 960), (150, 1050, 570, 1190)):
+    modal_title_keywords = ("收取奖励", "已领取", "领取物品", "奖励", "通知", "提示")
+
+    for x1, y1, x2, y2 in ((150, 820, 570, 960), (150, 1050, 570, 1190), (180, 740, 540, 860)):
         crop = _crop_base_box(screen, x1, y1, x2, y2)
         blue_diff = crop[:, :, 2].astype("int16") - crop[:, :, 0].astype("int16")
         blue_ratio = ((blue_diff >= 55) & (crop[:, :, 2] >= 110)).mean()
@@ -881,12 +884,28 @@ def _dismiss_unexpected_close_modal(screen) -> bool:
 
         for txt, _, _ in _ocr_crop_lines(crop, upscale=2):
             normalized = txt.replace(" ", "").strip()
-            if normalized in ("关闭", "关闲"):
+            if normalized in ("关闭", "关闲", "好", "确认", "确定"):
                 _tap_base_point(
                     screen,
                     (x1 + x2) // 2,
                     (y1 + y2) // 2,
                     f"关闭未知弹窗({normalized})",
+                    log_prefix="Modal",
+                )
+                return True
+
+        if (x1, y1, x2, y2) == (180, 740, 540, 860) and blue_ratio >= 0.25:
+            header_crop = _crop_base_box(screen, 80, 320, 640, 735)
+            header_text = "".join(
+                t.replace(" ", "") for t, _, _ in _ocr_crop_lines(header_crop, upscale=2)
+            )
+            matched_kw = next((kw for kw in modal_title_keywords if kw in header_text), None)
+            if matched_kw:
+                _tap_base_point(
+                    screen,
+                    (x1 + x2) // 2,
+                    (y1 + y2) // 2,
+                    f"关闭奖励弹窗({matched_kw})",
                     log_prefix="Modal",
                 )
                 return True
@@ -1000,6 +1019,9 @@ def wait_until_main_page(restart_on_activity=False):
             click_roi_center("查看无名决斗者卡组_取消", screen)
             continue
 
+        if _dismiss_unexpected_close_modal(screen):
+            continue
+
         if is_main_page(screen, restart_on_activity=restart_on_activity):
             set_state_machine("MAIN_PAGE -> 已处于主界面")
             return
@@ -1038,6 +1060,11 @@ def handle_main_page_pre_actions():
     if match_roi("查看无名决斗者卡组_取消", screen):
         logger.info("[MainPage] 查看无名决斗者卡组_取消 -> 查看无名决斗者卡组_取消")
         click_roi_center("查看无名决斗者卡组_取消", screen)
+        wait_until_main_page(restart_on_activity=True)
+        handled = True
+        screen = capture_screen()
+
+    if _dismiss_unexpected_close_modal(screen):
         wait_until_main_page(restart_on_activity=True)
         handled = True
         screen = capture_screen()
@@ -1224,9 +1251,15 @@ def enter_auto_duel(
             last_activity = time.monotonic()
             continue
 
+        if handle_main_page_activity_legend(screen):
+            last_activity = time.monotonic()
+            continue
+
+        now = time.monotonic()
         if (
             abort_if_screen is not None
-            and (time.monotonic() - entry_started_at) >= abort_grace_seconds
+            and (now - entry_started_at) >= abort_grace_seconds
+            and (now - last_activity) >= abort_grace_seconds
             and abort_if_screen(screen)
         ):
             logger.info(
@@ -1286,11 +1319,12 @@ def detect_post_duel_terminal(screen=None, extra_terminals=(), include_default_t
 
     for terminal in extra_terminals:
         detect_name, result, *click_names = terminal
-        matched = (
-            is_stage4_orb_limit_reached(screen)
-            if detect_name == "stage4结束标志"
-            else match_roi(detect_name, screen)
-        )
+        if detect_name == "stage4结束标志":
+            matched = is_stage4_orb_limit_reached(screen)
+        elif detect_name == "STAGE4_ARENA_HUB":
+            matched = _is_stage4_arena_hub_page(screen)
+        else:
+            matched = match_roi(detect_name, screen)
         if matched:
             if click_names:
                 logger.info("[PostDuelTerminal] %s -> %s", detect_name, click_names[0])
@@ -1372,11 +1406,25 @@ def post_duel_click(
     return terminal
 
 
+def _is_transition_loading_screen(screen) -> bool:
+    """Return True only on near-pure-black loading frames where fallback clicks are unsafe."""
+    if screen is None:
+        return False
+    import numpy as np
+
+    arr = np.asarray(screen.convert("RGB"))
+    if float(arr.mean()) >= 4.0:
+        return False
+    non_black_ratio = float((arr.max(axis=2) > 30).mean())
+    return non_black_ratio < 0.02
+
+
 def wait_and_finish_duel(
     extra_terminals=(),
     victory_already_visible=False,
     include_default_terminals=True,
     extra_actions=(),
+    unknown_fallback_roi=None,
 ):
     """
     三个 Stage 共用的完整决斗结算处理器。
@@ -1426,6 +1474,7 @@ def wait_and_finish_duel(
         return terminal
 
     unknown_click_misses = 0
+    transition_skips = 0
 
     while True:
         check_execution_control()
@@ -1491,6 +1540,21 @@ def wait_and_finish_duel(
             unknown_click_misses = 0
             continue
 
+        if _dismiss_unexpected_close_modal(screen):
+            unknown_click_misses = 0
+            continue
+
+        if handle_main_page_activity_legend(screen):
+            unknown_click_misses = 0
+            continue
+
+        if _is_transition_loading_screen(screen) and transition_skips < 5:
+            transition_skips += 1
+            interruptible_sleep(POST_DUEL_UNKNOWN_CLICK_INTERVAL)
+            continue
+
+        transition_skips = 0
+
         unknown_click_misses += 1
         logger.info(
             "[PostDuel] 未命中已知结算模板：%s/%s",
@@ -1498,6 +1562,14 @@ def wait_and_finish_duel(
             TOP_QUARTER_FALLBACK_MISSES,
         )
         if unknown_click_misses >= TOP_QUARTER_FALLBACK_MISSES:
+            if unknown_fallback_roi and match_roi(unknown_fallback_roi, screen):
+                logger.info(
+                    "[PostDuel] 连续未命中已知结算模板，点击兜底按钮：%s",
+                    unknown_fallback_roi,
+                )
+                click_roi_center(unknown_fallback_roi, screen)
+                unknown_click_misses = 0
+                continue
             logger.info("[PostDuel] 连续未命中已知结算模板，执行通用推进点击")
             click_screen_top_fifth(screen)
             unknown_click_misses = 0
@@ -2913,6 +2985,8 @@ def run_stage_1():
 
     ensure_non_max_fusion_decks_once()
 
+    consecutive_no_duel = 0
+
     while True:
         wait_until_main_page(restart_on_activity=True)
         interruptible_sleep(POLL_INTERVAL)
@@ -2936,8 +3010,14 @@ def run_stage_1():
             return
 
         if entry_result == ENTRY_NO_DUEL:
-            logger.info("[Stage1] 本次点击未进入决斗，重新检查主页面/路人")
+            consecutive_no_duel += 1
+            if consecutive_no_duel >= 3:
+                logger.warning("[Stage1] 连续 %s 次未进入决斗，结束阶段一", consecutive_no_duel)
+                return
+            logger.info("[Stage1] 本次点击未进入决斗，重新检查主页面/路人 (%s/3)", consecutive_no_duel)
             continue
+
+        consecutive_no_duel = 0
 
         finish_result = wait_and_finish_duel()
         _handle_post_duel_max_level_if_needed("Stage1")
@@ -3110,6 +3190,8 @@ def run_stage_3():
     logger.info("[Stage3] 开始传送门")
     click_roi_center("传送门")
 
+    portal_reentries = 0
+
     while True:
         # enter_auto_duel 会统一处理：
         # 传送门人物界面_决斗 / 人物对话 / 卡组选择 / 自动决斗 / 物品不足。
@@ -3117,7 +3199,18 @@ def run_stage_3():
             idle_timeout=None,
             orb_refill_is_resource=False,
             auto_duel_negative_is_exit=True,
+            abort_if_screen=is_main_page,
+            abort_grace_seconds=5.0,
         )
+
+        if entry_result == ENTRY_NO_DUEL and portal_reentries < 3 and is_main_page(restart_on_activity=False):
+            portal_reentries += 1
+            logger.info("[Stage3] 传送门被主界面事件/弹窗打断，重新进入传送门 (%s/3)", portal_reentries)
+            handle_main_page_pre_actions()
+            click_roi_center("传送门")
+            continue
+
+        portal_reentries = 0
 
         if entry_result == ENTRY_AUTO_DUEL_NEGATIVE:
             logger.info("[Stage3] 检测到自动决斗负样本，切换到手动决斗流程")
@@ -3190,6 +3283,7 @@ def run_stage_3():
 STAGE4_POST_TERMINALS = (
     ("stage4结束标志", POST_STAGE4_FINISHED),
     ("校色对战决斗", POST_ARENA_DUEL_PAGE),
+    ("STAGE4_ARENA_HUB", POST_ARENA_HUB_PAGE),
 )
 STAGE4_TURN_END_ACTIONS = (
     "决斗进行中_我的回合选择_回合结束",
@@ -3382,6 +3476,17 @@ def _find_stage4_banner_point(screen) -> tuple[int, int] | None:
     if cy < round(215 * scale_y):
         return None
     return (cx, cy)
+
+
+def _is_stage4_arena_hub_page(screen) -> bool:
+    """Return True when the screen shows the PvP Arena hub containing 角色卡组对战."""
+    if screen is None:
+        return False
+    return (
+        match_roi("角色卡组对战标识", screen)
+        or match_roi("角色卡组对战标识2", screen)
+        or (_find_stage4_banner_point(screen) is not None)
+    )
 
 
 def enter_stage_4_duel(idle_timeout=30.0, ensure_character=False, character_index=0):
@@ -3612,6 +3717,7 @@ def finish_stage_4():
     last_exit_click_time = 0.0
     exit_was_hidden_since_click = True
     unknown_misses = 0
+    transition_skips = 0
 
     while True:
         check_execution_control()
@@ -3686,6 +3792,17 @@ def finish_stage_4():
         if _dismiss_unexpected_close_modal(screen):
             unknown_misses = 0
             continue
+
+        if handle_main_page_activity_legend(screen):
+            unknown_misses = 0
+            continue
+
+        if _is_transition_loading_screen(screen) and transition_skips < 5:
+            transition_skips += 1
+            interruptible_sleep(POLL_INTERVAL)
+            continue
+
+        transition_skips = 0
 
         unknown_misses += 1
         if unknown_misses >= TOP_QUARTER_FALLBACK_MISSES:
@@ -3766,6 +3883,7 @@ def run_stage_4(skip_if_daily_capped=False):
         finish_result = wait_and_finish_duel(
             extra_terminals=STAGE4_POST_TERMINALS,
             victory_already_visible=True,
+            unknown_fallback_roi="退出",
         )
 
         if finish_result == POST_STAGE4_FINISHED:
@@ -3776,6 +3894,10 @@ def run_stage_4(skip_if_daily_capped=False):
 
         if finish_result == POST_ARENA_DUEL_PAGE:
             logger.info("[Stage4] 已回到校色对战决斗界面，继续下一场")
+            continue
+
+        if finish_result == POST_ARENA_HUB_PAGE:
+            logger.info("[Stage4] 已回到竞技场入口列表，重新进入校色对战")
             continue
 
         if finish_result == POST_MAIN_PAGE:
