@@ -1834,15 +1834,24 @@ def consume_last_duel_max_level() -> bool:
 
 def is_post_duel_character_max_level(screen=None) -> bool:
     """
-    Detect whether the post-duel settlement 角色等级 screen shows max level ('最多' + full orange-red EXP bar).
+    Detect whether the post-duel settlement 角色等级 screen shows max level
+    ('最多' in gold + full orange-red or sky-blue EXP bar + 角色等级 label).
     Coordinates measured on 720x1280 live Duel Links captures (scalable to any 9:16 resolution).
     """
     if screen is None:
         screen = capture_screen()
 
-    lbl = _crop_base_box(screen, 255, 565, 430, 615)
-    bar = _crop_base_box(screen, 60, 635, 620, 670)
-    zd = _crop_base_box(screen, 565, 485, 655, 530)
+    lbl = _crop_base_box(screen, 240, 565, 440, 615)
+    bar = _crop_base_box(screen, 60, 635, 625, 670)
+    zd = _crop_base_box(screen, 550, 480, 660, 535)
+
+    gold_zd = (
+        (zd[:, :, 0] > 200)
+        & (zd[:, :, 1] > 160)
+        & (zd[:, :, 2] < 80)
+    ).mean()
+    if gold_zd < 0.04:
+        return False
 
     orange_lbl = (
         (lbl[:, :, 0] > 200)
@@ -1856,13 +1865,30 @@ def is_post_duel_character_max_level(screen=None) -> bool:
         & (bar[:, :, 1] <= 145)
         & (bar[:, :, 2] < 80)
     ).mean()
-    gold_zd = (
-        (zd[:, :, 0] > 200)
-        & (zd[:, :, 1] > 160)
-        & (zd[:, :, 2] < 80)
-    ).mean()
+    if orange_lbl >= 0.08 and orange_bar >= 0.55:
+        return True
 
-    return bool(orange_lbl >= 0.08 and orange_bar >= 0.55 and gold_zd >= 0.04)
+    blue_lbl = (
+        (lbl[:, :, 2] > 150)
+        & (lbl[:, :, 2] > lbl[:, :, 0])
+    ).mean()
+    blue_bar = (
+        (bar[:, :, 2] > 170)
+        & ((bar[:, :, 2].astype("int16") - bar[:, :, 0].astype("int16")) >= 70)
+    ).mean()
+    if blue_lbl >= 0.10 and blue_bar >= 0.55:
+        return True
+
+    yellow_bar = (
+        (bar[:, :, 0] > 200)
+        & (bar[:, :, 1] > 150)
+        & (bar[:, :, 2] < 85)
+    ).mean()
+    if yellow_bar >= 0.55 and (
+        orange_lbl >= 0.08 or blue_lbl >= 0.10 or "最多" in _ocr_compact_text(zd, upscale=3)
+    ):
+        return True
+    return False
 
 
 def _record_post_duel_max_level_if_visible(screen) -> bool:
@@ -1880,7 +1906,7 @@ def _record_post_duel_max_level_if_visible(screen) -> bool:
 
 def is_character_screen_max_level(screen=None) -> bool:
     """
-    Detect max level on the Character Screen via yellow full EXP bar + '最多' and absent blue '+'.
+    Detect max level on the Character Screen via gold '最多' badge (or legacy yellow full EXP bar) and absent blue '+'.
     """
     if screen is None:
         screen = capture_screen()
@@ -1897,7 +1923,28 @@ def is_character_screen_max_level(screen=None) -> bool:
         & (plus[:, :, 1] > 90)
         & (plus[:, :, 0] < 100)
     ).mean()
-    return bool(yellow_bar >= 0.45 and blue_plus < 0.04)
+    if blue_plus >= 0.04:
+        return False
+    if yellow_bar >= 0.45:
+        return True
+
+    zd = _crop_base_box(screen, 620, 975, 718, 1025)
+    zd_narrow = _crop_base_box(screen, 635, 982, 715, 1018)
+    gold_zd = (
+        (zd[:, :, 0] > 200)
+        & (zd[:, :, 1] > 160)
+        & (zd[:, :, 2] < 80)
+    ).mean()
+    narrow_gold_zd = (
+        (zd_narrow[:, :, 0] > 200)
+        & (zd_narrow[:, :, 1] > 160)
+        & (zd_narrow[:, :, 2] < 80)
+    ).mean()
+    if narrow_gold_zd >= 0.08:
+        return True
+    if gold_zd >= 0.035 and "最多" in _ocr_compact_text(zd, upscale=3):
+        return True
+    return False
 
 
 def _has_bottom_back_button(screen) -> bool:
