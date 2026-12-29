@@ -77,6 +77,9 @@ fun DeckImporterScreen(
     onConfirmAppUpdate: (UpdateManifest) -> Unit,
     onDismissUpdateDialog: () -> Unit,
     onHotUpdateAssets: () -> Unit,
+    onShareLogs: () -> Unit,
+    onSaveLogsToFile: () -> Unit,
+    onCopyLogs: () -> Unit,
     onClearLogs: () -> Unit,
 ) {
     val scroll = rememberScrollState()
@@ -288,14 +291,41 @@ fun DeckImporterScreen(
             }
         }
 
-        // 6. Live Logs
-        SectionCard(title = "实时运行日志") {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        // 6. Live Logs & Debug Export
+        SectionCard(title = "6. 实时运行日志与调试导出") {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                OutlinedButton(
+                    onClick = onShareLogs,
+                    modifier = Modifier.weight(1f),
+                ) { Text("分享日志", fontSize = 11.sp, maxLines = 1) }
+                OutlinedButton(
+                    onClick = onSaveLogsToFile,
+                    modifier = Modifier.weight(1f),
+                ) { Text("保存文件", fontSize = 11.sp, maxLines = 1) }
+                OutlinedButton(
+                    onClick = onCopyLogs,
+                    modifier = Modifier.weight(1f),
+                ) { Text("复制全部", fontSize = 11.sp, maxLines = 1) }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "导出将自动附带设备状态、配置、历史崩溃日志与进程 logcat",
+                    color = DeckColors.TextSecondary,
+                    fontSize = 10.sp,
+                    modifier = Modifier.weight(1f),
+                )
                 TextButton(onClick = onClearLogs) {
-                    Text("清空日志", color = DeckColors.TextSecondary, fontSize = 11.sp)
+                    Text("清空", color = DeckColors.TextSecondary, fontSize = 11.sp)
                 }
             }
-            val recent = logs.takeLast(25)
+            val recent = logs.takeLast(40)
             Text(
                 text = if (recent.isEmpty()) "暂无日志，点击上方按钮启动悬浮窗后开始导入。" else recent.joinToString("\n"),
                 color = DeckColors.TextSecondary,

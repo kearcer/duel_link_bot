@@ -5,6 +5,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -33,8 +36,40 @@ object ExecutionControl {
     private val _logs = MutableStateFlow<List<String>>(emptyList())
     val logs: StateFlow<List<String>> = _logs.asStateFlow()
 
-    private const val MAX_LOGS = 400
-    private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+    private const val MAX_LOGS = 1500
+    private const val MAX_PERSISTED_BYTES = 1024L * 1024L // 1 MB cap
+    private val logLock = Any()
+
+    @Volatile
+    private var persistentLogFile: File? = null
+
+    fun initPersistentLog(file: File) {
+        synchronized(logLock) {
+            try {
+                file.parentFile?.mkdirs()
+                if (file.isFile && file.length() > MAX_PERSISTED_BYTES) {
+                    val tail = runCatching { file.readLines(Charsets.UTF_8).takeLast(400) }.getOrDefault(emptyList())
+                    file.writeText(tail.joinToString("\n") + "\n", Charsets.UTF_8)
+                }
+                persistentLogFile = file
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun readPersistentLogTail(maxLines: Int = 400): String {
+        val file = persistentLogFile ?: return ""
+        return synchronized(logLock) {
+            try {
+                if (!file.isFile) return@synchronized ""
+                file.readLines(Charsets.UTF_8).takeLast(maxLines).joinToString("\n")
+            } catch (_: Throwable) {
+                ""
+            }
+        }
+    }
+
+    private fun nowTimeStr(): String = SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault()).format(Date())
 
     fun reset(status: String = "启动中...") {
         stopFlag.set(false)
@@ -81,13 +116,32 @@ object ExecutionControl {
     }
 
     fun log(tag: String, message: String) {
-        val line = "${timeFmt.format(Date())} [$tag] $message"
-        val updated = (_logs.value + line).takeLast(MAX_LOGS)
-        _logs.value = updated
+        val line = "${nowTimeStr()} [$tag] $message"
+        synchronized(logLock) {
+            val updated = (_logs.value + line).takeLast(MAX_LOGS)
+            _logs.value = updated
+            try {
+                persistentLogFile?.appendText("$line\n", Charsets.UTF_8)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun logThrowable(tag: String, message: String, throwable: Throwable) {
+        val sw = StringWriter()
+        throwable.printStackTrace(PrintWriter(sw))
+        val stackLines = sw.toString().lineSequence().take(20).joinToString("\n")
+        log(tag, "$message\n$stackLines")
     }
 
     fun clearLogs() {
-        _logs.value = emptyList()
+        synchronized(logLock) {
+            _logs.value = emptyList()
+            try {
+                persistentLogFile?.writeText("", Charsets.UTF_8)
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     suspend fun checkControl() {

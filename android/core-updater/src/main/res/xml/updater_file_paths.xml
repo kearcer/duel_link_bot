@@ -1,4 +1,6 @@
 <paths>
     <cache-path name="apk_updates" path="updates/" />
+    <cache-path name="debug_logs" path="logs/" />
     <files-path name="hot_assets" path="hot_assets/" />
+    <files-path name="debug_logs_files" path="logs/" />
 </paths>

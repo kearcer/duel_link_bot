@@ -11,7 +11,11 @@ import org.json.JSONObject
 class SkillMapper(private val context: Context) {
     private val hotUpdater = DataAssetUpdater(context)
 
+    @Volatile
+    private var cachedMap: Map<String, List<String>>? = null
+
     fun loadMap(): Map<String, List<String>> {
+        cachedMap?.let { return it }
         val text = try {
             val hot = hotUpdater.getHotAssetFile(ASSET_NAME)
             if (hot != null) {
@@ -22,7 +26,7 @@ class SkillMapper(private val context: Context) {
         } catch (_: Exception) {
             return emptyMap()
         }
-        return parseSkillMapJson(text)
+        return parseSkillMapJson(text).also { cachedMap = it }
     }
 
     fun resolveKeywords(skillInput: String): List<String> {

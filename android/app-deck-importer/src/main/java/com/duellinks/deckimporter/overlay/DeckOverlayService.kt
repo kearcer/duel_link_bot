@@ -54,7 +54,16 @@ class DeckOverlayService : Service() {
     private lateinit var cardDb: CardDatabase
     private lateinit var skillMapper: SkillMapper
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+            val msg = "${throwable::class.java.simpleName}: ${throwable.message ?: "未捕获异常"}"
+            ExecutionControl.logThrowable("Fatal", msg, throwable)
+            ExecutionControl.markFinished("异常: ${(throwable.message ?: throwable::class.java.simpleName).take(24)}")
+            mainHandler.post {
+                Toast.makeText(this@DeckOverlayService, "悬浮窗异常: $msg", Toast.LENGTH_LONG).show()
+            }
+        },
+    )
 
     private var barView: View? = null
     private var barParams: WindowManager.LayoutParams? = null
@@ -70,6 +79,7 @@ class DeckOverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        ExecutionControl.initPersistentLog(java.io.File(filesDir, "logs/session.log"))
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         configStore = ConfigStore(this)
         cardDb = CardDatabase(this)
@@ -118,7 +128,7 @@ class DeckOverlayService : Service() {
             text = "DL 卡组导入器 · 就绪"
             setTextColor(Color.parseColor("#E8EFF8"))
             textSize = 12f
-            maxLines = 1
+            maxLines = 2
         }
         statusTv = tv
         headerRow.addView(tv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -139,6 +149,7 @@ class DeckOverlayService : Service() {
 
         val bStop = makeSmallBtn("停止", "#C93838") {
             ExecutionControl.requestStop()
+            importJob?.cancel(kotlinx.coroutines.CancellationException("用户手动停止"))
         }.apply { isEnabled = false; alpha = 0.45f }
         btnStop = bStop
 
@@ -253,15 +264,28 @@ class DeckOverlayService : Service() {
             } catch (_: StopRequestedException) {
                 ExecutionControl.log("DeckImport", "卡组导入已停止")
                 ExecutionControl.markFinished("已手动停止")
-            } catch (e: Exception) {
-                ExecutionControl.log("Error", e.message ?: "导入异常")
-                ExecutionControl.markFinished("失败: ${(e.message ?: "未知错误").take(26)}")
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                if (ExecutionControl.isStopRequested()) {
+                    ExecutionControl.log("DeckImport", "卡组导入已中止")
+                    ExecutionControl.markFinished("已手动停止")
+                } else {
+                    val detail = ce.message ?: "任务被取消"
+                    ExecutionControl.log("Error", detail)
+                    ExecutionControl.markFinished("已取消: ${detail.take(22)}")
+                }
+            } catch (t: Throwable) {
+                val errTitle = "${t::class.java.simpleName}: ${t.message ?: "导入异常"}"
+                ExecutionControl.logThrowable("Error", errTitle, t)
+                ExecutionControl.markFinished("失败: ${(t.message ?: t::class.java.simpleName).take(26)}")
                 mainHandler.post {
-                    Toast.makeText(this@DeckOverlayService, "导入失败: ${e.message}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@DeckOverlayService, "导入失败: $errTitle", Toast.LENGTH_LONG).show()
                 }
             } finally {
                 rt.close()
                 runtime = null
+                if (ExecutionControl.snapshot.value.running) {
+                    ExecutionControl.markFinished("已结束")
+                }
             }
         }
     }

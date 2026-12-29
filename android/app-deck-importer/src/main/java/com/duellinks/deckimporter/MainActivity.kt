@@ -28,6 +28,7 @@ import com.duellinks.core.updater.UpdateManifest
 import com.duellinks.deckimporter.data.CardDatabase
 import com.duellinks.deckimporter.data.ConfigStore
 import com.duellinks.deckimporter.data.DeckSourceParser
+import com.duellinks.deckimporter.data.DiagnosticLogExporter
 import com.duellinks.deckimporter.data.ImportConfig
 import com.duellinks.deckimporter.data.SkillMapper
 import com.duellinks.deckimporter.overlay.DeckOverlayService
@@ -35,7 +36,10 @@ import com.duellinks.deckimporter.ui.DeckImporterScreen
 import com.duellinks.deckimporter.ui.DeckImporterTheme
 import com.duellinks.deckimporter.ui.PermissionUiState
 import com.duellinks.deckimporter.ui.UpdaterUiState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 class MainActivity : ComponentActivity() {
 
@@ -81,8 +85,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val saveLogLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            try {
+                val report = buildDiagnosticReportAsync()
+                withContext(Dispatchers.IO) {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(report.toByteArray(Charsets.UTF_8))
+                    } ?: throw IllegalStateException("无法打开目标文件流")
+                }
+                Toast.makeText(this@MainActivity, "诊断日志已保存", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(this@MainActivity, "保存日志失败: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ExecutionControl.initPersistentLog(File(filesDir, "logs/session.log"))
+        ExecutionControl.log("App", "启动 Duel Links 卡组导入器 v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         configStore = ConfigStore(this)
         appUpdater = AppUpdater(
             context = this,
@@ -132,6 +157,11 @@ class MainActivity : ComponentActivity() {
                     onConfirmAppUpdate = { manifest -> downloadAndInstallUpdate(manifest) },
                     onDismissUpdateDialog = { updaterState = updaterState.copy(availableManifest = null) },
                     onHotUpdateAssets = { hotUpdateCardAndSkillAssets() },
+                    onShareLogs = { shareDiagnosticLogs() },
+                    onSaveLogsToFile = {
+                        saveLogLauncher.launch(DiagnosticLogExporter.defaultFileName())
+                    },
+                    onCopyLogs = { copyDiagnosticLogs() },
                     onClearLogs = { ExecutionControl.clearLogs() },
                 )
             }
@@ -305,8 +335,9 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                val db = CardDatabase(this@MainActivity)
-                val cnt = db.loadedCount()
+                val cnt = withContext(Dispatchers.IO) {
+                    CardDatabase(this@MainActivity).loadedCount()
+                }
                 updaterState = updaterState.copy(
                     busy = false,
                     downloadProgress = null,
@@ -318,6 +349,59 @@ class MainActivity : ComponentActivity() {
                     downloadProgress = null,
                     statusText = "卡库更新失败: ${e.message}",
                 )
+            }
+        }
+    }
+
+    private suspend fun buildDiagnosticReportAsync(): String {
+        refreshPermissions()
+        val env = DiagnosticLogExporter.EnvironmentInfo(
+            appVersionName = BuildConfig.VERSION_NAME,
+            appVersionCode = BuildConfig.VERSION_CODE,
+            accessibilityReady = permState.accessibilityReady,
+            overlayReady = permState.overlayReady,
+            captureReady = permState.captureReady,
+            ydkFileName = ydkFileName,
+            ydkLength = DeckOverlayService.pendingYdkText?.length ?: 0,
+        )
+        val cfg = configState
+        return withContext(Dispatchers.IO) {
+            DiagnosticLogExporter.buildReport(
+                env = env,
+                config = cfg,
+                memoryLogs = ExecutionControl.logs.value,
+                persistedTail = ExecutionControl.readPersistentLogTail(400),
+                logcatText = DiagnosticLogExporter.collectProcessLogcat(300),
+            )
+        }
+    }
+
+    private fun shareDiagnosticLogs() {
+        lifecycleScope.launch {
+            try {
+                val report = buildDiagnosticReportAsync()
+                val file = withContext(Dispatchers.IO) {
+                    DiagnosticLogExporter.writeReportToCacheFile(this@MainActivity, report)
+                }
+                startActivity(DiagnosticLogExporter.createShareIntent(this@MainActivity, file))
+            } catch (e: Exception) {
+                Toast.makeText(this@MainActivity, "导出分享日志失败: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun copyDiagnosticLogs() {
+        lifecycleScope.launch {
+            try {
+                val report = buildDiagnosticReportAsync()
+                DiagnosticLogExporter.copyToClipboard(this@MainActivity, report)
+                Toast.makeText(
+                    this@MainActivity,
+                    "已复制完整诊断日志（${report.length} 字符）",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } catch (e: Exception) {
+                Toast.makeText(this@MainActivity, "复制日志失败: ${e.message}", Toast.LENGTH_LONG).show()
             }
         }
     }

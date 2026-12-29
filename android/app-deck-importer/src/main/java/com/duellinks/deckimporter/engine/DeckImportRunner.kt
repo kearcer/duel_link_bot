@@ -37,6 +37,11 @@ class DeckImportRunner(
         onPolicyPersisted: (OverwritePolicy) -> Unit = {},
     ): ImportResult {
         val t0 = System.currentTimeMillis()
+        ExecutionControl.log(
+            "DeckImport",
+            "开始解析: source='${config.source.take(120)}' ydkChars=${ydkFileText?.length ?: 0} " +
+                "world='${config.world}' char='${config.character}' slot=${config.slotIndex} currentEditor=${config.useCurrentEditor}",
+        )
         ExecutionControl.updateStatus("解析卡组来源...")
 
         val parsed = DeckSourceParser.parse(
@@ -44,6 +49,10 @@ class DeckImportRunner(
             dbLookupById = { cardDb.lookupById(it) },
             dbLookupByEn = { cardDb.lookupByEnglish(it) },
             ydkFileText = ydkFileText,
+            onProgress = { msg ->
+                ExecutionControl.log("Parse", msg)
+                ExecutionControl.updateStatus(msg)
+            },
         )
 
         if (parsed is ParsedDeckSource.KonamiOfficialLink) {
@@ -77,12 +86,16 @@ class DeckImportRunner(
             "DeckImport",
             "已解析 ${cards.size} 种卡片（总计 $totalCards 张）| 名称='${targetName.ifEmpty { "(默认)" }}' | 技能='${targetSkill.ifEmpty { "(无)" }}' | 策略=${config.overwritePolicy.code}",
         )
+        ExecutionControl.updateStatus("已解析 ${cards.size} 种卡，检查屏幕权限...", 0, cards.size)
 
+        ExecutionControl.log("DeckImport", "检查无障碍与屏幕捕获服务就绪状态...")
         rt.ensureReady()
+        ExecutionControl.log("DeckImport", "自动化运行时就绪，进入定位阶段")
 
         val resolvedChar: String
         val listLabelFallback: String
         if (config.useCurrentEditor) {
+            ExecutionControl.updateStatus("检查当前卡组编辑页...", 0, cards.size)
             val scr = rt.captureScreen()
             val ok = try { vision.isSingleDeckEditor(scr) } finally { scr.recycle() }
             if (!ok) {
@@ -91,6 +104,7 @@ class DeckImportRunner(
             resolvedChar = "当前卡组编辑页"
             listLabelFallback = ""
         } else {
+            ExecutionControl.updateStatus("定位人物与卡组槽位...", 0, cards.size)
             val nav = navigator.navigateToCharacterDeckSlot(config.world, config.character, config.slotIndex)
             resolvedChar = nav.characterLabel
             listLabelFallback = nav.listLabel
