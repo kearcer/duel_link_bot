@@ -1,6 +1,7 @@
 package com.duellinks.core.automation
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -34,7 +35,13 @@ class BotAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        ExecutionControl.log("Accessibility", "无障碍服务已连接")
+        val caps = serviceInfo?.capabilities ?: 0
+        val canGesture = (caps and AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES) != 0
+        val canRetrieve = (caps and AccessibilityServiceInfo.CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT) != 0
+        ExecutionControl.log(
+            "Accessibility",
+            "无障碍服务已连接 (canGesture=$canGesture, canRetrieve=$canRetrieve, caps=0x${caps.toString(16)})",
+        )
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -50,17 +57,20 @@ class BotAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    suspend fun tap(x: Float, y: Float, jitterPx: Int = 3, durationMs: Long = 55L): Boolean {
+    suspend fun tap(x: Float, y: Float, jitterPx: Int = 3, durationMs: Long = 80L): Boolean {
         return tapWithResult(x, y, jitterPx, durationMs) == GestureOutcome.COMPLETED
     }
 
-    suspend fun tapWithResult(x: Float, y: Float, jitterPx: Int = 3, durationMs: Long = 55L): GestureOutcome {
+    suspend fun tapWithResult(x: Float, y: Float, jitterPx: Int = 3, durationMs: Long = 80L): GestureOutcome {
         val jx = if (jitterPx > 0) Random.nextInt(-jitterPx, jitterPx + 1) else 0
         val jy = if (jitterPx > 0) Random.nextInt(-jitterPx, jitterPx + 1) else 0
         val tx = (x + jx).coerceAtLeast(1f)
         val ty = (y + jy).coerceAtLeast(1f)
-        val dur = durationMs.coerceAtLeast(30L)
-        val path = Path().apply { moveTo(tx, ty) }
+        val dur = durationMs.coerceAtLeast(40L)
+        val path = Path().apply {
+            moveTo(tx, ty)
+            lineTo(tx, ty + 1f)
+        }
         val stroke = GestureDescription.StrokeDescription(path, 0L, dur)
         return dispatch(GestureDescription.Builder().addStroke(stroke).build(), dur)
     }

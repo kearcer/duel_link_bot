@@ -102,8 +102,8 @@ class CharacterNavigator(
             }
         }
 
-        // Open Character Screen from Main Page bottom-right character icon (635, 1135)
-        rt.tapBase(635, 1135, "打开角色界面")
+        // Open Character Screen from Main Page bottom-right character icon (635, 1150)
+        rt.tapBase(635, 1150, "打开角色界面")
         for (i in 0 until 15) {
             ExecutionControl.interruptibleDelay(700L)
             val s = rt.captureScreen()
