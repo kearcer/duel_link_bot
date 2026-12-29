@@ -10,3 +10,4 @@ package/
 *.log
 auto_workflow_config.bat
 ui_config.json
+ydke_card_cache.json

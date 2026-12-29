@@ -21,6 +21,8 @@ try {
   Copy-Item -LiteralPath (Join-Path $root "auto_workflow_config.bat.example") -Destination $package -Force
   Copy-Item -LiteralPath (Join-Path $root "requirements.txt") -Destination $package -Force
   Copy-Item -LiteralPath (Join-Path $root "README.md") -Destination $package -Force
+  Copy-Item -LiteralPath (Join-Path $root "skill_name_map.json") -Destination $package -Force
+  Copy-Item -LiteralPath (Join-Path $root "ygocdb_cards.zip") -Destination $package -Force
   Copy-Item -LiteralPath (Join-Path $root "ROI_DB") -Destination $package -Recurse -Force
   Copy-Item -LiteralPath (Join-Path $root "tools") -Destination $package -Recurse -Force
   Get-ChildItem -LiteralPath $package -Directory -Recurse -Filter "__pycache__" | Remove-Item -Recurse -Force

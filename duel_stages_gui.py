@@ -18,6 +18,7 @@ from typing import Any
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 import duel_stages as engine
+import import_deck as deck_importer
 
 
 # ============================================================
@@ -513,6 +514,174 @@ class SettingsDialog(tk.Toplevel):
 
 
 # ============================================================
+# 卡组槽位占用提醒弹窗（线程安全调用）
+# ============================================================
+
+
+OVERWRITE_POLICY_LABELS: tuple[tuple[str, str], ...] = (
+    (deck_importer.OVERWRITE_ASK, "每次询问（提醒占用并选择）"),
+    (deck_importer.OVERWRITE_ALWAYS, "始终覆盖（清空并替换）"),
+    (deck_importer.OVERWRITE_NEVER, "始终不覆盖（检测到占用直接跳过）"),
+)
+OVERWRITE_CODE_TO_LABEL: dict[str, str] = dict(OVERWRITE_POLICY_LABELS)
+OVERWRITE_LABEL_TO_CODE: dict[str, str] = {label: code for code, label in OVERWRITE_POLICY_LABELS}
+
+
+class OccupiedDeckDialog(tk.Toplevel):
+    """提醒用户目标卡组槽位已被占用，并支持本次选择或记住始终覆盖/始终不覆盖。"""
+
+    def __init__(self, parent: tk.Misc, info: dict[str, Any]) -> None:
+        super().__init__(parent)
+        self.title("检测到卡组槽位已占用")
+        self.configure(bg=COLORS["bg_root"])
+        self.resizable(False, False)
+        self.transient(parent)
+        self.grab_set()
+        self.decision: str = "skip"
+
+        self._build_ui(info)
+        apply_windows_dark_titlebar(self)
+
+        self.protocol("WM_DELETE_WINDOW", lambda: self._choose("skip"))
+        self.update_idletasks()
+        w = max(500, self.winfo_reqwidth() + 24)
+        h = max(275, self.winfo_reqheight() + 16)
+        px = parent.winfo_rootx() + (parent.winfo_width() - w) // 2
+        py = parent.winfo_rooty() + (parent.winfo_height() - h) // 2
+        self.geometry(f"{w}x{h}+{max(40, px)}+{max(40, py)}")
+        self.lift()
+        self.focus_force()
+
+    def _build_ui(self, info: dict[str, Any]) -> None:
+        outer = tk.Frame(self, bg=COLORS["bg_root"], padx=20, pady=18)
+        outer.pack(fill="both", expand=True)
+
+        tk.Label(
+            outer,
+            text="⚠  目标卡组槽位已被占用",
+            bg=COLORS["bg_root"],
+            fg=COLORS["amber"],
+            font=(FONT_FAMILY, 12, "bold"),
+            anchor="w",
+        ).pack(fill="x", pady=(0, 10))
+
+        target_loc = (
+            "当前已打开的卡组编辑页"
+            if info.get("use_current_editor")
+            else f"{info.get('character', '当前人物')} · 第 {info.get('slot_index', 1)} 个卡组"
+        )
+        card = tk.Frame(
+            outer,
+            bg=COLORS["bg_card"],
+            highlightthickness=1,
+            highlightbackground=COLORS["border"],
+            padx=12,
+            pady=10,
+        )
+        card.pack(fill="x", pady=(0, 12))
+
+        rows = (
+            ("目标位置：", target_loc, COLORS["text_primary"]),
+            ("现有卡组名：", str(info.get("existing_name") or "卡组"), COLORS["accent_soft"]),
+            (
+                "现有卡数：",
+                f"主卡组 {info.get('main_count', 0)} 张  /  额外卡组 {info.get('extra_count', 0)} 张",
+                COLORS["text_primary"],
+            ),
+            ("即将导入：", str(info.get("new_name") or "新卡组"), COLORS["green"]),
+        )
+        for label, value, fg in rows:
+            r = tk.Frame(card, bg=COLORS["bg_card"])
+            r.pack(fill="x", pady=2)
+            tk.Label(
+                r,
+                text=label,
+                bg=COLORS["bg_card"],
+                fg=COLORS["text_secondary"],
+                font=(FONT_FAMILY, 9),
+                width=11,
+                anchor="w",
+            ).pack(side="left")
+            tk.Label(
+                r,
+                text=value,
+                bg=COLORS["bg_card"],
+                fg=fg,
+                font=(FONT_FAMILY, 9, "bold"),
+                anchor="w",
+            ).pack(side="left", fill="x", expand=True)
+
+        tk.Label(
+            outer,
+            text="请选择是否清空并覆盖该卡组（带「记住」的选项将同步更新默认覆盖策略）：",
+            bg=COLORS["bg_root"],
+            fg=COLORS["text_secondary"],
+            font=(FONT_FAMILY, 8),
+            anchor="w",
+        ).pack(fill="x", pady=(0, 12))
+
+        row1 = tk.Frame(outer, bg=COLORS["bg_root"])
+        row1.pack(fill="x", pady=(0, 8))
+        row1.grid_columnconfigure(0, weight=1)
+        row1.grid_columnconfigure(1, weight=1)
+
+        FlatButton(
+            row1,
+            "覆盖本次",
+            command=lambda: self._choose("overwrite"),
+            bg="#b45309",
+            hover_bg="#d97706",
+            fg="#ffffff",
+            font=(FONT_FAMILY, 9, "bold"),
+            pady=7,
+        ).grid(row=0, column=0, sticky="ew", padx=(0, 6))
+
+        FlatButton(
+            row1,
+            "跳过取消（保留原卡组）",
+            command=lambda: self._choose("skip"),
+            bg=COLORS["bg_btn"],
+            hover_bg=COLORS["bg_btn_hover"],
+            border_color=COLORS["border"],
+            fg=COLORS["text_primary"],
+            font=(FONT_FAMILY, 9, "bold"),
+            pady=7,
+        ).grid(row=0, column=1, sticky="ew", padx=(6, 0))
+
+        row2 = tk.Frame(outer, bg=COLORS["bg_root"])
+        row2.pack(fill="x")
+        row2.grid_columnconfigure(0, weight=1)
+        row2.grid_columnconfigure(1, weight=1)
+
+        FlatButton(
+            row2,
+            "始终覆盖（记住）",
+            command=lambda: self._choose(deck_importer.OVERWRITE_ALWAYS),
+            bg=COLORS["bg_stop"],
+            hover_bg=COLORS["bg_stop_hover"],
+            fg="#ffffff",
+            font=(FONT_FAMILY, 8, "bold"),
+            pady=6,
+        ).grid(row=0, column=0, sticky="ew", padx=(0, 6))
+
+        FlatButton(
+            row2,
+            "始终不覆盖（记住）",
+            command=lambda: self._choose(deck_importer.OVERWRITE_NEVER),
+            bg=COLORS["bg_card"],
+            hover_bg=COLORS["bg_card_hover"],
+            border_color=COLORS["border"],
+            fg=COLORS["text_secondary"],
+            font=(FONT_FAMILY, 8),
+            pady=6,
+        ).grid(row=0, column=1, sticky="ew", padx=(6, 0))
+
+    def _choose(self, decision: str) -> None:
+        self.decision = decision
+        self.destroy()
+
+
+# ============================================================
 # 主应用程序：Duel Stages Assistant v2.0
 # ============================================================
 
@@ -538,6 +707,7 @@ class DuelStagesApp:
         self.worker_thread: threading.Thread | None = None
         self.is_running = False
         self.is_paused = False
+        self.current_task_kind = "stage"  # "stage" | "deck_import"
         self.run_started_at: float | None = None
         self.paused_accumulated = 0.0
         self.pause_started_at: float | None = None
@@ -586,6 +756,22 @@ class DuelStagesApp:
         self.auto_shutdown_var = tk.BooleanVar(value=bool(self.config["auto_shutdown"]))
         self.auto_network_var = tk.BooleanVar(value=bool(self.config["auto_network_recovery"]))
         self.negative_check_var = tk.BooleanVar(value=bool(self.config["enable_auto_duel_negative_check"]))
+
+        # 卡组导入 UI 状态变量
+        self.deck_import_expanded = bool(self.config["deck_import_expanded"])
+        self.deck_source_var = tk.StringVar(value=str(self.config["deck_import_source"]))
+        self.deck_world_var = tk.StringVar(value=str(self.config["deck_import_world"]))
+        self.deck_character_var = tk.StringVar(value=str(self.config["deck_import_character"]))
+        self.deck_slot_var = tk.IntVar(value=int(self.config["deck_import_slot"]))
+        self.deck_use_current_var = tk.BooleanVar(value=bool(self.config["deck_import_use_current"]))
+        self.deck_name_var = tk.StringVar(value=str(self.config["deck_import_name"]))
+        self.deck_skill_var = tk.StringVar(value=str(self.config["deck_import_skill"]))
+        self.deck_auto_skill_var = tk.BooleanVar(value=bool(self.config["deck_import_auto_skill"]))
+        self.deck_auto_save_var = tk.BooleanVar(value=bool(self.config["deck_import_auto_save"]))
+        saved_policy = str(self.config.get("deck_import_overwrite_policy", deck_importer.OVERWRITE_ASK))
+        if saved_policy not in OVERWRITE_CODE_TO_LABEL:
+            saved_policy = deck_importer.OVERWRITE_ASK
+        self.deck_overwrite_label_var = tk.StringVar(value=OVERWRITE_CODE_TO_LABEL[saved_policy])
 
         # 组件引用字典
         self.stage_row_widgets: dict[int, dict[str, Any]] = {}
@@ -641,6 +827,17 @@ class DuelStagesApp:
             "auto_scroll": True,
             "show_roi_box": True,
             "live_capture": True,
+            "deck_import_expanded": True,
+            "deck_import_source": "",
+            "deck_import_world": "自动",
+            "deck_import_character": "",
+            "deck_import_slot": 2,
+            "deck_import_use_current": False,
+            "deck_import_name": "",
+            "deck_import_skill": "",
+            "deck_import_auto_skill": True,
+            "deck_import_auto_save": True,
+            "deck_import_overwrite_policy": deck_importer.OVERWRITE_ASK,
         }
 
     def _load_config(self) -> dict[str, Any]:
@@ -663,6 +860,15 @@ class DuelStagesApp:
             rest = max(0, int(self.loop_rest_var.get()))
         except Exception:
             rest = 5
+        try:
+            deck_slot = max(1, min(15, int(self.deck_slot_var.get())))
+        except Exception:
+            deck_slot = 2
+
+        overwrite_code = OVERWRITE_LABEL_TO_CODE.get(
+            self.deck_overwrite_label_var.get(),
+            deck_importer.OVERWRITE_ASK,
+        )
 
         self.config.update(
             {
@@ -679,6 +885,17 @@ class DuelStagesApp:
                 "auto_scroll": bool(self.auto_scroll_var.get()),
                 "show_roi_box": bool(self.show_roi_box_var.get()),
                 "live_capture": bool(self.live_capture_var.get()),
+                "deck_import_expanded": bool(self.deck_import_expanded),
+                "deck_import_source": self.deck_source_var.get().strip(),
+                "deck_import_world": self.deck_world_var.get().strip() or "自动",
+                "deck_import_character": self.deck_character_var.get().strip(),
+                "deck_import_slot": deck_slot,
+                "deck_import_use_current": bool(self.deck_use_current_var.get()),
+                "deck_import_name": self.deck_name_var.get().strip(),
+                "deck_import_skill": self.deck_skill_var.get().strip(),
+                "deck_import_auto_skill": bool(self.deck_auto_skill_var.get()),
+                "deck_import_auto_save": bool(self.deck_auto_save_var.get()),
+                "deck_import_overwrite_policy": overwrite_code,
             }
         )
         try:
@@ -1328,6 +1545,9 @@ class DuelStagesApp:
         # 3) 自定义组合循环卡片（任意模式自由编排）
         self._build_custom_loop_card(self.cfg_inner)
 
+        # 4) 通用卡组导入卡片（DLM 链接 / YDKE / YDK，支持指定人物第 N 个卡组与占用策略）
+        self._build_deck_import_card(self.cfg_inner)
+
     def _on_cfg_content_configure(self, _event: tk.Event | None = None) -> None:
         self.cfg_canvas.configure(scrollregion=self.cfg_canvas.bbox("all"))
         req_h = self.cfg_inner.winfo_reqheight()
@@ -1705,6 +1925,317 @@ class DuelStagesApp:
             command=self._save_config,
             bg=COLORS["bg_card_alt"],
         ).pack(anchor="w")
+
+    def _build_deck_import_card(self, parent: tk.Misc) -> None:
+        card = tk.Frame(
+            parent,
+            bg=COLORS["bg_card"],
+            highlightthickness=1,
+            highlightbackground=COLORS["border"],
+            padx=10,
+            pady=7,
+        )
+        card.pack(fill="x", pady=(4, 4))
+
+        header = tk.Frame(card, bg=COLORS["bg_card"], cursor="hand2")
+        header.pack(fill="x")
+
+        self.deck_header_label = tk.Label(
+            header,
+            text="▼ 通用卡组导入 (DLM 网址 / YDKE / YDK)",
+            bg=COLORS["bg_card"],
+            fg=COLORS["teal"],
+            font=(FONT_FAMILY, 9, "bold"),
+            anchor="w",
+            cursor="hand2",
+        )
+        self.deck_header_label.pack(side="left", fill="x", expand=True)
+
+        self.deck_header_badge = tk.Label(
+            header,
+            text="离线库 · 缺卡自动预设",
+            bg=COLORS["bg_card"],
+            fg=COLORS["text_muted"],
+            font=(FONT_FAMILY, 8),
+            cursor="hand2",
+        )
+        self.deck_header_badge.pack(side="right")
+
+        for w in (header, self.deck_header_label, self.deck_header_badge):
+            w.bind("<Button-1>", lambda _e: self._toggle_deck_import_section())
+
+        self.deck_import_body = tk.Frame(card, bg=COLORS["bg_card"])
+
+        # 1) 卡组来源输入框 + 浏览按钮
+        src_row = tk.Frame(self.deck_import_body, bg=COLORS["bg_card"])
+        src_row.pack(fill="x", pady=(0, 5))
+        tk.Label(
+            src_row,
+            text="卡组来源 (粘贴 DLM 网址 / ydke:// 或选择 .ydk):",
+            bg=COLORS["bg_card"],
+            fg=COLORS["text_secondary"],
+            font=(FONT_FAMILY, 8),
+            anchor="w",
+        ).pack(fill="x", pady=(0, 3))
+
+        src_input_row = tk.Frame(src_row, bg=COLORS["bg_card"])
+        src_input_row.pack(fill="x")
+        src_entry = tk.Entry(
+            src_input_row,
+            textvariable=self.deck_source_var,
+            bg=COLORS["bg_input"],
+            fg=COLORS["text_primary"],
+            insertbackground=COLORS["accent"],
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=COLORS["border"],
+            highlightcolor=COLORS["accent"],
+            font=(MONO_FAMILY, 9),
+        )
+        src_entry.pack(side="left", fill="x", expand=True, ipady=4)
+        src_entry.bind("<FocusOut>", lambda _e: self._save_config())
+
+        FlatButton(
+            src_input_row,
+            "浏览 .ydk",
+            command=self._browse_deck_file,
+            bg=COLORS["bg_btn"],
+            hover_bg=COLORS["bg_btn_hover"],
+            border_color=COLORS["border"],
+            font=(FONT_FAMILY, 8),
+            padx=8,
+            pady=4,
+        ).pack(side="left", padx=(6, 0))
+
+        # 2) 目标人物与第 N 个卡组
+        target_row = tk.Frame(self.deck_import_body, bg=COLORS["bg_card"])
+        target_row.pack(fill="x", pady=(0, 4))
+
+        tk.Label(
+            target_row,
+            text="世界:",
+            bg=COLORS["bg_card"],
+            fg=COLORS["text_secondary"],
+            font=(FONT_FAMILY, 8),
+        ).pack(side="left")
+
+        world_values = ("自动", *deck_importer.WORLD_ORDER, "当前人物")
+        self.deck_world_combo = ttk.Combobox(
+            target_row,
+            textvariable=self.deck_world_var,
+            values=world_values,
+            state="readonly",
+            width=8,
+            style="Dark.TCombobox",
+            font=(FONT_FAMILY, 8),
+        )
+        self.deck_world_combo.pack(side="left", padx=(4, 8))
+        self.deck_world_combo.bind("<<ComboboxSelected>>", lambda _e: self._save_config())
+
+        tk.Label(
+            target_row,
+            text="人物:",
+            bg=COLORS["bg_card"],
+            fg=COLORS["text_secondary"],
+            font=(FONT_FAMILY, 8),
+        ).pack(side="left")
+
+        self.deck_char_combo = ttk.Combobox(
+            target_row,
+            textvariable=self.deck_character_var,
+            values=deck_importer.COMMON_CHARACTER_SUGGESTIONS,
+            state="normal",
+            width=11,
+            style="Dark.TCombobox",
+            font=(FONT_FAMILY, 8),
+        )
+        self.deck_char_combo.pack(side="left", padx=(4, 8), fill="x", expand=True)
+        self.deck_char_combo.bind("<<ComboboxSelected>>", lambda _e: self._save_config())
+        self.deck_char_combo.bind("<FocusOut>", lambda _e: self._save_config())
+
+        tk.Label(
+            target_row,
+            text="第",
+            bg=COLORS["bg_card"],
+            fg=COLORS["text_secondary"],
+            font=(FONT_FAMILY, 8),
+        ).pack(side="left")
+
+        self.deck_slot_spin = tk.Spinbox(
+            target_row,
+            from_=1,
+            to=12,
+            textvariable=self.deck_slot_var,
+            width=3,
+            bg=COLORS["bg_input"],
+            fg=COLORS["text_primary"],
+            buttonbackground=COLORS["bg_btn"],
+            insertbackground=COLORS["accent"],
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=COLORS["border"],
+            font=(MONO_FAMILY, 9),
+            command=self._save_config,
+        )
+        self.deck_slot_spin.pack(side="left", padx=(3, 3), ipady=1)
+        self.deck_slot_spin.bind("<FocusOut>", lambda _e: self._save_config())
+
+        tk.Label(
+            target_row,
+            text="个卡组",
+            bg=COLORS["bg_card"],
+            fg=COLORS["text_secondary"],
+            font=(FONT_FAMILY, 8),
+        ).pack(side="left")
+
+        # 快速跳过跳转勾选项 + 提示
+        cur_row = tk.Frame(self.deck_import_body, bg=COLORS["bg_card"])
+        cur_row.pack(fill="x", pady=(0, 5))
+        self._make_checkbox(
+            cur_row,
+            "直接导入当前已打开的单卡组编辑页（不自动切换人物与槽位）",
+            self.deck_use_current_var,
+            command=self._on_deck_target_mode_changed,
+            bg=COLORS["bg_card"],
+        ).pack(side="left")
+
+        # 3) 卡组名称 & 技能覆盖（留空自动取链接解析值）
+        meta_row = tk.Frame(self.deck_import_body, bg=COLORS["bg_card"])
+        meta_row.pack(fill="x", pady=(0, 5))
+
+        tk.Label(
+            meta_row,
+            text="卡组名:",
+            bg=COLORS["bg_card"],
+            fg=COLORS["text_secondary"],
+            font=(FONT_FAMILY, 8),
+        ).pack(side="left")
+        name_entry = tk.Entry(
+            meta_row,
+            textvariable=self.deck_name_var,
+            width=14,
+            bg=COLORS["bg_input"],
+            fg=COLORS["text_primary"],
+            insertbackground=COLORS["accent"],
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=COLORS["border"],
+            font=(FONT_FAMILY, 8),
+        )
+        name_entry.pack(side="left", padx=(4, 8), fill="x", expand=True, ipady=3)
+        name_entry.bind("<FocusOut>", lambda _e: self._save_config())
+
+        tk.Label(
+            meta_row,
+            text="技能:",
+            bg=COLORS["bg_card"],
+            fg=COLORS["text_secondary"],
+            font=(FONT_FAMILY, 8),
+        ).pack(side="left")
+        skill_entry = tk.Entry(
+            meta_row,
+            textvariable=self.deck_skill_var,
+            width=14,
+            bg=COLORS["bg_input"],
+            fg=COLORS["text_primary"],
+            insertbackground=COLORS["accent"],
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=COLORS["border"],
+            font=(FONT_FAMILY, 8),
+        )
+        skill_entry.pack(side="left", padx=(4, 0), fill="x", expand=True, ipady=3)
+        skill_entry.bind("<FocusOut>", lambda _e: self._save_config())
+
+        # 4) 占用覆盖策略（三选一）
+        policy_row = tk.Frame(self.deck_import_body, bg=COLORS["bg_card"])
+        policy_row.pack(fill="x", pady=(0, 5))
+        tk.Label(
+            policy_row,
+            text="槽位已有卡组时:",
+            bg=COLORS["bg_card"],
+            fg=COLORS["text_secondary"],
+            font=(FONT_FAMILY, 8),
+        ).pack(side="left")
+
+        self.deck_overwrite_combo = ttk.Combobox(
+            policy_row,
+            textvariable=self.deck_overwrite_label_var,
+            values=tuple(label for _, label in OVERWRITE_POLICY_LABELS),
+            state="readonly",
+            style="Dark.TCombobox",
+            font=(FONT_FAMILY, 8),
+        )
+        self.deck_overwrite_combo.pack(side="left", padx=(6, 0), fill="x", expand=True)
+        self.deck_overwrite_combo.bind("<<ComboboxSelected>>", lambda _e: self._save_config())
+
+        # 5) 底部勾选 + 开始导入按钮
+        action_row = tk.Frame(self.deck_import_body, bg=COLORS["bg_card"])
+        action_row.pack(fill="x", pady=(2, 0))
+
+        self._make_checkbox(
+            action_row,
+            "自动导入技能",
+            self.deck_auto_skill_var,
+            command=self._save_config,
+            bg=COLORS["bg_card"],
+        ).pack(side="left", padx=(0, 10))
+
+        self._make_checkbox(
+            action_row,
+            "导入后保存",
+            self.deck_auto_save_var,
+            command=self._save_config,
+            bg=COLORS["bg_card"],
+        ).pack(side="left")
+
+        self.btn_import_deck = FlatButton(
+            action_row,
+            "⬇  开始导入卡组",
+            command=self.start_deck_import,
+            bg=COLORS["bg_btn_primary"],
+            hover_bg=COLORS["bg_btn_primary_hover"],
+            disabled_bg="#1d354c",
+            fg="#ffffff",
+            font=(FONT_FAMILY, 9, "bold"),
+            padx=14,
+            pady=5,
+        )
+        self.btn_import_deck.pack(side="right")
+
+        self._on_deck_target_mode_changed(save=False)
+        if self.deck_import_expanded:
+            self.deck_import_body.pack(fill="x", pady=(6, 0))
+        else:
+            self.deck_header_label.configure(text="▶ 通用卡组导入 (DLM 网址 / YDKE / YDK)")
+
+    def _toggle_deck_import_section(self) -> None:
+        self.deck_import_expanded = not self.deck_import_expanded
+        if self.deck_import_expanded:
+            self.deck_header_label.configure(text="▼ 通用卡组导入 (DLM 网址 / YDKE / YDK)")
+            self.deck_import_body.pack(fill="x", pady=(6, 0))
+        else:
+            self.deck_header_label.configure(text="▶ 通用卡组导入 (DLM 网址 / YDKE / YDK)")
+            self.deck_import_body.pack_forget()
+        self._save_config()
+
+    def _on_deck_target_mode_changed(self, save: bool = True) -> None:
+        use_cur = bool(self.deck_use_current_var.get())
+        self.deck_world_combo.configure(state="disabled" if use_cur else "readonly")
+        self.deck_char_combo.configure(state="disabled" if use_cur else "normal")
+        self.deck_slot_spin.configure(state="disabled" if use_cur else "normal")
+        if save:
+            self._save_config()
+
+    def _browse_deck_file(self) -> None:
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            title="选择卡组文件 (.ydk / .json)",
+            filetypes=[("Deck Files", "*.ydk;*.json"), ("All Files", "*.*")],
+        )
+        if path:
+            self.deck_source_var.set(path)
+            self._save_config()
 
     def _build_global_controls(self, parent: tk.Misc) -> None:
         tk.Label(
@@ -2295,11 +2826,13 @@ class DuelStagesApp:
 
         self.is_running = True
         self.is_paused = False
+        self.current_task_kind = "stage"
         self.run_started_at = time.monotonic()
         self.paused_accumulated = 0.0
         self.pause_started_at = None
 
         self.btn_start.set_enabled(False)
+        self.btn_import_deck.set_enabled(False)
         self.btn_pause.set_enabled(True)
         self.btn_pause.configure(text="❚❚  暂停")
         self.btn_pause.set_colors(bg=COLORS["bg_pause"], hover_bg=COLORS["bg_pause_hover"])
@@ -2378,10 +2911,163 @@ class DuelStagesApp:
         self._refresh_monitor_card()
         self._refresh_status_bar()
 
+    def _prompt_occupied_deck_threadsafe(self, info: dict[str, Any]) -> str:
+        """在后台卡组导入线程中安全弹出 Tk 占用确认窗口并阻塞等待用户选择。"""
+        done_event = threading.Event()
+        holder: dict[str, str] = {"decision": "skip"}
+
+        def _show_dialog() -> None:
+            try:
+                dlg = OccupiedDeckDialog(self.root, info)
+                self.root.wait_window(dlg)
+                decision = dlg.decision
+                holder["decision"] = decision
+                # 若用户选择了「始终覆盖（记住）」或「始终不覆盖（记住）」，立即同步 UI 下拉框并持久化
+                if decision in OVERWRITE_CODE_TO_LABEL:
+                    self.deck_overwrite_label_var.set(OVERWRITE_CODE_TO_LABEL[decision])
+                    self._save_config()
+                    engine.logger.info(
+                        "[DeckImport] 已更新默认占用处理策略为：%s",
+                        OVERWRITE_CODE_TO_LABEL[decision],
+                    )
+            finally:
+                done_event.set()
+
+        self.root.after(0, _show_dialog)
+        while not done_event.wait(0.15):
+            if engine.is_stop_requested():
+                return "skip"
+        return holder["decision"]
+
+    def start_deck_import(self) -> None:
+        if self.is_running:
+            messagebox.showwarning("任务运行中", "当前有正在运行的挂机或导入任务，请先停止后再导入卡组。", parent=self.root)
+            return
+
+        source = self.deck_source_var.get().strip()
+        if not source:
+            messagebox.showwarning(
+                "缺少卡组来源",
+                "请先粘贴 Duel Links Meta 卡组网址、ydke:// 代码，或点击「浏览 .ydk」选择卡组文件。",
+                parent=self.root,
+            )
+            return
+
+        use_current = bool(self.deck_use_current_var.get())
+        world = self.deck_world_var.get().strip()
+        character = self.deck_character_var.get().strip()
+        try:
+            slot_index = max(1, min(15, int(self.deck_slot_var.get())))
+        except Exception:
+            slot_index = 1
+            self.deck_slot_var.set(1)
+
+        deck_name = self.deck_name_var.get().strip()
+        skill = self.deck_skill_var.get().strip()
+        import_skill = bool(self.deck_auto_skill_var.get())
+        auto_save = bool(self.deck_auto_save_var.get())
+        overwrite_policy = OVERWRITE_LABEL_TO_CODE.get(
+            self.deck_overwrite_label_var.get(),
+            deck_importer.OVERWRITE_ASK,
+        )
+
+        self._apply_config_to_engine()
+        self._save_config()
+        engine.reset_execution_control()
+
+        self.is_running = True
+        self.is_paused = False
+        self.current_task_kind = "deck_import"
+        self.run_started_at = time.monotonic()
+        self.paused_accumulated = 0.0
+        self.pause_started_at = None
+
+        self.btn_start.set_enabled(False)
+        self.btn_import_deck.set_enabled(False)
+        self.btn_pause.set_enabled(True)
+        self.btn_pause.configure(text="❚❚  暂停")
+        self.btn_pause.set_colors(bg=COLORS["bg_pause"], hover_bg=COLORS["bg_pause_hover"])
+        self.btn_stop.set_enabled(True)
+
+        def _worker() -> None:
+            exit_state = "idle"
+            result: dict[str, Any] | None = None
+            err_msg: str | None = None
+            try:
+                with engine.runtime_execution_lock():
+                    engine.wait_until_device_ready()
+                    result = deck_importer.run_deck_import(
+                        source=source,
+                        use_current_editor=use_current,
+                        world=world,
+                        character=character,
+                        slot_index=slot_index,
+                        deck_name=deck_name,
+                        skill=skill,
+                        import_skill=import_skill,
+                        save=auto_save,
+                        overwrite_policy=overwrite_policy,
+                        on_occupied=self._prompt_occupied_deck_threadsafe,
+                    )
+            except engine.StopRequested:
+                engine.logger.info("[DeckImport] 卡组导入已由用户手动停止")
+                engine.update_runtime_state(run_state="idle", state_machine="STOPPED -> 用户已停止卡组导入")
+            except Exception as error:
+                err_msg = str(error)
+                engine.logger.exception("[DeckImport] 导入失败：%s", error)
+                engine.update_runtime_state(run_state="error", state_machine=f"ERROR -> {error}")
+                exit_state = "error"
+            finally:
+                self.root.after(0, lambda: self._on_deck_import_finished(exit_state, result, err_msg))
+
+        self.worker_thread = threading.Thread(target=_worker, daemon=True)
+        self.worker_thread.start()
+        self._refresh_monitor_card()
+        self._refresh_status_bar()
+
+    def _on_deck_import_finished(
+        self,
+        exit_state: str,
+        result: dict[str, Any] | None,
+        err_msg: str | None,
+    ) -> None:
+        self._on_execution_finished(exit_state)
+        if err_msg:
+            messagebox.showerror("卡组导入失败", err_msg, parent=self.root)
+            return
+        if not result:
+            return
+        if result["status"] == "skipped_occupied":
+            occ = result.get("occupied_info") or {}
+            messagebox.showinfo(
+                "已跳过覆盖",
+                f"目标槽位（{result['character']} · 第 {result['slot_index']} 个卡组）"
+                f"已被卡组「{occ.get('existing_name', '卡组')}」占用，已按策略保留原卡组未修改。",
+                parent=self.root,
+            )
+        else:
+            skill_txt = (
+                "已装备"
+                if result["skill_ok"]
+                else ("未启用" if not result["skill"] else "未解锁/未命中")
+            )
+            failed_note = f"\n未命中卡片：{len(result['failed'])} 种（详见运行日志）" if result["failed"] else ""
+            messagebox.showinfo(
+                "卡组导入完成",
+                f"目标位置：{result['character']} · 第 {result['slot_index']} 个卡组\n"
+                f"卡组名称：{result['deck_name'] or '(未重命名)'}\n"
+                f"添加进度：{result['succeeded']}/{result['total_unique']} 种（主 {result['final_main']} / 额 {result['final_extra']}）\n"
+                f"技能状态：{result['skill'] or '无'}（{skill_txt}）\n"
+                f"总耗时：{result['elapsed']:.1f} 秒{failed_note}",
+                parent=self.root,
+            )
+
     def _on_execution_finished(self, _exit_state: str) -> None:
         self.is_running = False
         self.is_paused = False
+        self.current_task_kind = "stage"
         self.btn_start.set_enabled(True)
+        self.btn_import_deck.set_enabled(True)
         self.btn_pause.set_enabled(False)
         self.btn_pause.configure(text="❚❚  暂停")
         self.btn_pause.set_colors(bg=COLORS["bg_pause"], hover_bg=COLORS["bg_pause_hover"])
@@ -2528,6 +3214,7 @@ class DuelStagesApp:
                     "[MainPage]",
                     "[Exit]",
                     "[Control]",
+                    "[DeckImport]",
                 )
             )
         if self.log_filter == "warn_err":
@@ -2581,6 +3268,8 @@ class DuelStagesApp:
             body_tag = "POST"
         elif msg.startswith(("[CustomLoop]", "[Stage")):
             body_tag = "STAGE"
+        elif msg.startswith("[DeckImport]"):
+            body_tag = "POST"
         elif msg.startswith(("[Network]", "[Recovery]")):
             body_tag = "NETWORK"
         elif level in ("WARNING", "ERROR", "CRITICAL"):
@@ -2707,7 +3396,14 @@ class DuelStagesApp:
 
         cpu = self.cpu_monitor.sample_percent()
         if self.is_running:
-            state_txt = "已暂停" if self.is_paused else ("自定义循环运行中" if self.use_custom_loop_var.get() else "单阶段运行中")
+            if self.is_paused:
+                state_txt = "已暂停"
+            elif self.current_task_kind == "deck_import":
+                state_txt = "正在导入卡组"
+            elif self.use_custom_loop_var.get():
+                state_txt = "自定义循环运行中"
+            else:
+                state_txt = "单阶段运行中"
         else:
             state_txt = "待机就绪"
         self.sb_right.configure(text=f"CPU: {cpu:.1f}%  |  状态: {state_txt}  |  v{engine.APP_VERSION}")

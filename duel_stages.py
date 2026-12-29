@@ -137,6 +137,7 @@ MAX_NETWORK_RECOVERIES = 10
 ENABLE_AUTO_DUEL_NEGATIVE_CHECK = True
 ENABLE_AUTO_CHARACTER_SWITCH = True
 ENABLE_STARTUP_FUSION_DECK_SETUP = False
+ENABLE_POST_STAGE_MISSION_COLLECT = True
 ADB_CONNECT_ENDPOINTS_OVERRIDE: tuple[str, ...] | None = None
 
 _LAST_DUEL_MAX_LOCK = threading.Lock()
@@ -359,11 +360,12 @@ def configure_runtime(
     enable_auto_duel_negative_check: bool | None = None,
     auto_character_switch: bool | None = None,
     startup_fusion_deck_setup: bool | None = None,
+    collect_missions: bool | None = None,
 ) -> None:
     global ADB, DEVICE, device_is_explicit, DB, manager
     global AUTO_NETWORK_RECOVERY, MAX_NETWORK_RECOVERIES, ENABLE_AUTO_DUEL_NEGATIVE_CHECK
     global ENABLE_AUTO_CHARACTER_SWITCH, ENABLE_STARTUP_FUSION_DECK_SETUP
-    global ADB_CONNECT_ENDPOINTS_OVERRIDE
+    global ENABLE_POST_STAGE_MISSION_COLLECT, ADB_CONNECT_ENDPOINTS_OVERRIDE
 
     if adb is not None:
         ADB = str(adb)
@@ -388,6 +390,8 @@ def configure_runtime(
         ENABLE_AUTO_CHARACTER_SWITCH = bool(auto_character_switch)
     if startup_fusion_deck_setup is not None:
         ENABLE_STARTUP_FUSION_DECK_SETUP = bool(startup_fusion_deck_setup)
+    if collect_missions is not None:
+        ENABLE_POST_STAGE_MISSION_COLLECT = bool(collect_missions)
 
 
 # ============================================================
@@ -868,47 +872,119 @@ def is_legend_world_page(screen=None):
     )
 
 
+def _find_centered_blue_button_band(screen, base_y1: int, base_y2: int):
+    """Find a centered blue modal button in [base_y1, base_y2] and return (band_y1, band_y2, blue_ratio) in base coords."""
+    import numpy as np
+
+    crop = _crop_base_box(screen, 220, base_y1, 500, base_y2)
+    if crop.size == 0:
+        return None
+    blue_diff = crop[:, :, 2].astype("int16") - crop[:, :, 0].astype("int16")
+    blue_mask = (blue_diff >= 55) & (crop[:, :, 2] >= 110)
+    row_ratio = blue_mask.mean(axis=1)
+    scale_y = 1280.0 / max(1, screen.height)
+
+    ys = np.where(row_ratio >= 0.35)[0]
+    if len(ys) == 0:
+        return None
+    band_y1 = base_y1 + int(round(ys[0] * scale_y))
+    band_y2 = base_y1 + int(round(ys[-1] * scale_y))
+    if (band_y2 - band_y1) < 40 or (len(ys) * scale_y) < 35:
+        return None
+    band_blue_ratio = float(blue_mask[ys[0] : ys[-1] + 1].mean())
+    return band_y1, band_y2, band_blue_ratio
+
+
 def _dismiss_unexpected_close_modal(screen) -> bool:
-    """Detect centered blue modal confirm/close buttons (e.g. 关闭, 收取奖励/好) and dismiss them."""
+    """Detect centered blue modal confirm/close buttons (e.g. 关闭, 收取奖励/好, 活动得分好) and dismiss them."""
     if screen is None:
         return False
 
-    modal_title_keywords = ("收取奖励", "已领取", "领取物品", "奖励", "通知", "提示")
+    modal_title_keywords = (
+        "收取奖励",
+        "已领取",
+        "领取物品",
+        "奖励",
+        "通知",
+        "提示",
+        "宝箱",
+        "SCORE",
+        "ITEMGET",
+        "获得活动分数",
+        "活动分数",
+        "活动得分",
+        "对手的LP",
+        "保存重放",
+        "决斗结果",
+        "你赢了",
+        "你输了",
+    )
 
-    for x1, y1, x2, y2 in ((150, 820, 570, 960), (150, 1050, 570, 1190), (180, 740, 540, 860)):
-        crop = _crop_base_box(screen, x1, y1, x2, y2)
-        blue_diff = crop[:, :, 2].astype("int16") - crop[:, :, 0].astype("int16")
-        blue_ratio = ((blue_diff >= 55) & (crop[:, :, 2] >= 110)).mean()
-        if blue_ratio < 0.15:
+    for ry1, ry2 in ((735, 940), (1100, 1255)):
+        band = _find_centered_blue_button_band(screen, ry1, ry2)
+        if band is None:
             continue
+        band_y1, band_y2, blue_ratio = band
+        if blue_ratio < 0.25:
+            continue
+
+        tap_y = (band_y1 + band_y2) // 2
+        btn_y1 = max(ry1, band_y1 - 8)
+        btn_y2 = min(ry2, band_y2 + 8)
+        crop = _crop_base_box(screen, 180, btn_y1, 540, btn_y2)
 
         for txt, _, _ in _ocr_crop_lines(crop, upscale=2):
             normalized = txt.replace(" ", "").strip()
             if normalized in ("关闭", "关闲", "好", "确认", "确定"):
                 _tap_base_point(
                     screen,
-                    (x1 + x2) // 2,
-                    (y1 + y2) // 2,
+                    360,
+                    tap_y,
                     f"关闭未知弹窗({normalized})",
                     log_prefix="Modal",
                 )
                 return True
 
-        if (x1, y1, x2, y2) == (180, 740, 540, 860) and blue_ratio >= 0.25:
-            header_crop = _crop_base_box(screen, 80, 320, 640, 735)
-            header_text = "".join(
-                t.replace(" ", "") for t, _, _ in _ocr_crop_lines(header_crop, upscale=2)
-            )
-            matched_kw = next((kw for kw in modal_title_keywords if kw in header_text), None)
-            if matched_kw:
+        if ry1 == 1100 and blue_ratio >= 0.30:
+            left_margin = _crop_base_box(screen, 60, 1125, 185, 1185)
+            right_margin = _crop_base_box(screen, 535, 1125, 660, 1185)
+            btn_center = _crop_base_box(screen, 280, btn_y1, 440, btn_y2)
+            left_white = ((left_margin[:, :, 0] > 220) & (left_margin[:, :, 1] > 220) & (left_margin[:, :, 2] > 220)).mean()
+            right_white = ((right_margin[:, :, 0] > 220) & (right_margin[:, :, 1] > 220) & (right_margin[:, :, 2] > 220)).mean()
+            center_white = ((btn_center[:, :, 0] > 210) & (btn_center[:, :, 1] > 210) & (btn_center[:, :, 2] > 210)).mean()
+            if left_white >= 0.70 and right_white >= 0.70 and 0.02 <= center_white <= 0.35:
                 _tap_base_point(
                     screen,
-                    (x1 + x2) // 2,
-                    (y1 + y2) // 2,
-                    f"关闭奖励弹窗({matched_kw})",
+                    360,
+                    tap_y,
+                    "关闭白框底部蓝键弹窗(好)",
                     log_prefix="Modal",
                 )
                 return True
+
+        hdr_y1 = 260 if ry1 == 735 else 80
+        hdr_y2 = max(hdr_y1 + 40, band_y1 - 5)
+        header_crop = _crop_base_box(screen, 80, hdr_y1, 640, hdr_y2)
+        header_text = "".join(
+            t.replace(" ", "") for t, _, _ in _ocr_crop_lines(header_crop, upscale=2)
+        )
+        matched_kw = next((kw for kw in modal_title_keywords if kw in header_text), None)
+        if matched_kw:
+            if ry1 == 735:
+                lm = _crop_base_box(screen, 70, max(ry1, tap_y - 20), 175, min(ry2, tap_y + 20))
+                rm = _crop_base_box(screen, 545, max(ry1, tap_y - 20), 650, min(ry2, tap_y + 20))
+                lw = ((lm[:, :, 0] > 210) & (lm[:, :, 1] > 210) & (lm[:, :, 2] > 210)).mean()
+                rw = ((rm[:, :, 0] > 210) & (rm[:, :, 1] > 210) & (rm[:, :, 2] > 210)).mean()
+                if lw < 0.50 or rw < 0.50:
+                    continue
+            _tap_base_point(
+                screen,
+                360,
+                tap_y,
+                f"关闭奖励弹窗({matched_kw})",
+                log_prefix="Modal",
+            )
+            return True
     return False
 
 
@@ -1036,6 +1112,11 @@ def click_exit_until_main_page():
         screen = capture_screen()
         if is_main_page(screen, restart_on_activity=True):
             return
+
+        if match_roi("人物对话界面识别", screen):
+            logger.info("[Dialogue] 检测到剧情对话，点击下一步")
+            click_roi_center("剧情_下一步", screen)
+            continue
 
         if match_roi("退出", screen):
             logger.info("[Exit] 退出 -> 退出")
@@ -1662,9 +1743,19 @@ def run_stage_until_no_restart(number, stage_func):
     while True:
         try:
             stage_func()
-            return
+            break
         except RestartCurrentStage as error:
             logger.info("[Stage%s] %s", number, error)
+
+    if ENABLE_POST_STAGE_MISSION_COLLECT and number in ALL_STAGE_IDS:
+        logger.info("[Stage%s] 阶段结束，开始检查四个任务栏目并一键收取已完成任务", number)
+        set_state_machine(f"STAGE{number} -> 检查并收取任务")
+        try:
+            collect_completed_missions()
+        except (StopRequested, KeyboardInterrupt):
+            raise
+        except Exception as error:
+            logger.warning("[Mission] Stage%s 结束后自动收取任务异常（已跳过，不影响后续流程）：%s", number, error)
 
 
 def _swipe_base_points(
@@ -2005,8 +2096,17 @@ def _return_to_main_page_cleanly(max_steps: int = 8) -> bool:
     for _ in range(max_steps):
         check_execution_control()
         screen = capture_screen()
+        if _is_missions_modal_open(screen):
+            _tap_base_point(screen, 360, 1155, "关闭任务面板", log_prefix="Mission")
+            interruptible_sleep(1.5)
+            continue
         if is_main_page(screen, restart_on_activity=True):
             return True
+        if match_roi("人物对话界面识别", screen):
+            logger.info("[Dialogue] 检测到剧情对话，点击下一步")
+            click_roi_center("剧情_下一步", screen)
+            continue
+
         if match_roi("退出", screen):
             click_roi_center("退出", screen, wait_seconds=1.5)
             continue
@@ -2030,6 +2130,170 @@ def _return_to_main_page_cleanly(max_steps: int = 8) -> bool:
         check_and_recover_network(screen)
         interruptible_sleep(1.0)
     return is_main_page(restart_on_activity=True)
+
+
+MISSION_TABS: tuple[tuple[str, int, int], ...] = (
+    ("活动", 125, 140),
+    ("世界", 282, 140),
+    ("每周", 438, 140),
+    ("生涯", 595, 140),
+)
+
+
+def _is_missions_modal_open(screen=None) -> bool:
+    """Detect whether the 4-tab 任务 (Missions) overlay modal is open."""
+    if screen is None:
+        screen = capture_screen()
+
+    close_box = _crop_base_box(screen, 180, 1105, 540, 1205)
+    blue_diff = close_box[:, :, 2].astype("int16") - close_box[:, :, 0].astype("int16")
+    blue_ratio = ((blue_diff >= 55) & (close_box[:, :, 2] >= 110)).mean()
+    if blue_ratio < 0.25:
+        return False
+
+    tabs_ocr = _ocr_compact_text(_crop_base_box(screen, 60, 110, 660, 175), upscale=2)
+    tab_hits = sum(1 for tab_name, _, _ in MISSION_TABS if tab_name in tabs_ocr)
+    return tab_hits >= 2
+
+
+def _find_missions_collect_all_button(screen) -> tuple[int, int] | None:
+    """
+    Locate the green '收取所有' banner button under the Missions tabs if completed missions exist.
+    Returns (x, y) in 720x1280 base coordinates, or None when absent.
+    """
+    import numpy as np
+
+    arr = np.asarray(_crop_base_box(screen, 70, 180, 650, 325))
+    is_green = (
+        (arr[:, :, 1].astype("int16") - arr[:, :, 0].astype("int16") >= 25)
+        & (arr[:, :, 1].astype("int16") - arr[:, :, 2].astype("int16") >= 25)
+        & (arr[:, :, 1] >= 75)
+    )
+    active_rows = np.where(is_green.mean(axis=1) >= 0.45)[0]
+    if len(active_rows) < 20:
+        return None
+
+    y1 = 180 + int(active_rows.min())
+    y2 = 180 + int(active_rows.max())
+    cy = (y1 + y2) // 2
+    btn_txt = _ocr_compact_text(
+        _crop_base_box(screen, 220, max(175, cy - 28), 500, min(335, cy + 28)),
+        upscale=2,
+    )
+    if any(kw in btn_txt for kw in ("收取", "所有", "全部")):
+        return (360, cy)
+    return None
+
+
+def _open_missions_modal_from_main(max_attempts: int = 3) -> bool:
+    for attempt in range(max_attempts):
+        check_execution_control()
+        cur = capture_screen()
+        if _is_missions_modal_open(cur):
+            return True
+        if not is_main_page(cur, restart_on_activity=False):
+            if not _return_to_main_page_cleanly():
+                return False
+            cur = capture_screen()
+        else:
+            handle_main_page_pre_actions()
+            cur = capture_screen()
+            if _is_missions_modal_open(cur):
+                return True
+
+        _tap_base_point(cur, 238, 1136, f"打开任务面板 ({attempt + 1}/{max_attempts})", log_prefix="Mission")
+        for _ in range(8):
+            check_execution_control()
+            interruptible_sleep(0.6)
+            after = capture_screen()
+            if _is_missions_modal_open(after):
+                return True
+    return False
+
+
+def _close_missions_modal(max_steps: int = 6) -> bool:
+    for _ in range(max_steps):
+        check_execution_control()
+        screen = capture_screen()
+        if _dismiss_unexpected_close_modal(screen):
+            interruptible_sleep(1.0)
+            continue
+        if _is_missions_modal_open(screen):
+            _tap_base_point(screen, 360, 1155, "关闭任务面板", log_prefix="Mission")
+            interruptible_sleep(1.5)
+            continue
+        return True
+    return not _is_missions_modal_open(capture_screen())
+
+
+def collect_completed_missions() -> int:
+    """
+    Open the bottom '任务' modal from Main Page, visit all 4 tabs (活动/世界/每周/生涯),
+    click green '收取所有' whenever available, dismiss reward dialogs, and return to Main Page.
+    """
+    logger.info("[Mission] 准备进入任务面板检查四个栏目")
+    if not _open_missions_modal_from_main():
+        logger.warning("[Mission] 未能打开任务面板，跳过本次任务收取")
+        _return_to_main_page_cleanly()
+        return 0
+
+    collected_batches = 0
+    try:
+        for tab_name, tx, ty in MISSION_TABS:
+            check_execution_control()
+            cur = capture_screen()
+            if not _is_missions_modal_open(cur):
+                if not _open_missions_modal_from_main():
+                    logger.warning("[Mission] 检查栏目[%s]前任务面板已关闭且无法重开，中止", tab_name)
+                    break
+                cur = capture_screen()
+
+            _tap_base_point(cur, tx, ty, f"切换任务栏目[{tab_name}]", log_prefix="Mission")
+            interruptible_sleep(1.0)
+
+            for _ in range(3):
+                check_execution_control()
+                screen = capture_screen()
+                if not _is_missions_modal_open(screen):
+                    if _dismiss_unexpected_close_modal(screen):
+                        interruptible_sleep(1.2)
+                        continue
+                    if not _open_missions_modal_from_main():
+                        break
+                    cur = capture_screen()
+                    _tap_base_point(cur, tx, ty, f"重新选择任务栏目[{tab_name}]", log_prefix="Mission")
+                    interruptible_sleep(1.0)
+                    screen = capture_screen()
+
+                btn = _find_missions_collect_all_button(screen)
+                if btn is None:
+                    logger.info("[Mission] 栏目[%s]暂无已完成可收取任务", tab_name)
+                    break
+
+                _tap_base_point(screen, btn[0], btn[1], f"一键收取任务[{tab_name}]", log_prefix="Mission")
+                collected_batches += 1
+
+                # Dismiss reward / stage-up popups until Missions modal is back or settled.
+                for _ in range(8):
+                    check_execution_control()
+                    interruptible_sleep(1.2)
+                    after = capture_screen()
+                    if _is_missions_modal_open(after):
+                        break
+                    if _dismiss_unexpected_close_modal(after):
+                        continue
+                    if check_and_recover_network(after):
+                        continue
+                    if match_roi("剧情_下一步", after):
+                        click_roi_center("剧情_下一步", after)
+                        continue
+                    if not is_main_page(after, restart_on_activity=False):
+                        click_screen_top_fifth(after)
+    finally:
+        _close_missions_modal()
+
+    logger.info("[Mission] 四个任务栏目检查完毕，本次共一键收取 %s 批", collected_batches)
+    return collected_batches
 
 
 def _get_character_banner_patch(screen):
@@ -3100,6 +3364,11 @@ def finish_stage_2(max_exit_steps=6, close_world_list=True):
             wait_until_main_page(restart_on_activity=True)
             return True
 
+        if match_roi("人物对话界面识别", screen):
+            logger.info("[Dialogue] 检测到剧情对话，点击下一步")
+            click_roi_center("剧情_下一步", screen)
+            continue
+
         if match_roi("退出", screen):
             logger.info("[Stage2] 检测到停留在子界面，点击退出返回")
             click_roi_center("退出", screen)
@@ -3128,6 +3397,11 @@ def ensure_stage_2_world_page(max_attempts=3):
         if is_main_page(screen, restart_on_activity=True) and match_roi("切换世界", screen):
             logger.info("[Stage2] 当前在主界面，打开切换世界界面")
             click_roi_center("切换世界", screen)
+            continue
+
+        if match_roi("人物对话界面识别", screen):
+            logger.info("[Dialogue] 检测到剧情对话，点击下一步")
+            click_roi_center("剧情_下一步", screen)
             continue
 
         if match_roi("退出", screen):
@@ -3209,11 +3483,32 @@ def run_stage_2():
             is_last_world = round_number == 9 and world == 9
 
             if not is_last_world:
-                while not match_roi("切换世界"):
-                    check_and_recover_network()
+                world_wait_deadline = time.monotonic() + 45.0
+                reopened_world_list = False
+                while time.monotonic() < world_wait_deadline:
+                    check_execution_control()
+                    screen = capture_screen()
+                    if is_legend_world_page(screen):
+                        reopened_world_list = True
+                        break
+                    if match_roi("切换世界", screen):
+                        click_roi_center("切换世界", screen)
+                        reopened_world_list = True
+                        break
+                    if match_roi("人物对话界面识别", screen):
+                        logger.info("[Stage2] 决斗后触发剧情对话，点击下一步")
+                        click_roi_center("剧情_下一步", screen)
+                        continue
+                    if check_and_recover_network(screen):
+                        continue
+                    if _dismiss_unexpected_close_modal(screen):
+                        continue
+                    handle_main_page_pre_actions()
                     interruptible_sleep(POLL_INTERVAL)
-
-                click_roi_center("切换世界")
+                if not reopened_world_list:
+                    logger.warning("[Stage2] 等待切换世界超时，尝试返回主界面并结束 Stage 2")
+                    finish_stage_2()
+                    return
             else:
                 logger.info("[Stage2] 已完成9轮世界1~9巡检，阶段二完成")
                 finish_stage_2()
@@ -3479,6 +3774,11 @@ def select_stage_4_character(candidate_index=0):
         screen = capture_screen()
         if match_roi("校色对战决斗", screen):
             return True
+        if match_roi("人物对话界面识别", screen):
+            logger.info("[Dialogue] 检测到剧情对话，点击下一步")
+            click_roi_center("剧情_下一步", screen)
+            continue
+
         if match_roi("退出", screen):
             click_roi_center("退出")
             interruptible_sleep(2.0)
@@ -3786,6 +4086,11 @@ def finish_stage_4():
             next_clicked = True
             exit_was_hidden_since_click = True
             unknown_misses = 0
+            continue
+
+        if match_roi("人物对话界面识别", screen):
+            logger.info("[Dialogue] 检测到剧情对话，点击下一步")
+            click_roi_center("剧情_下一步", screen)
             continue
 
         if match_roi("退出", screen):
@@ -4603,6 +4908,7 @@ def main():
     parser.add_argument("--no-negative-check", action="store_true", help="禁用自动决斗负样本检测")
     parser.add_argument("--no-auto-char-switch", action="store_true", help="禁用结算满级自动切换角色")
     parser.add_argument("--no-deck-setup", action="store_true", help="跳过启动时为未满级角色默认配置融合挂机卡组")
+    parser.add_argument("--no-mission-collect", action="store_true", help="禁用每个阶段结束后自动检查四栏目任务并一键收取")
     parser.add_argument("--setup-decks", action="store_true", help="仅为所有未满级角色在空位配置融合挂机卡组后退出")
     args = parser.parse_args()
 
@@ -4615,6 +4921,7 @@ def main():
         enable_auto_duel_negative_check=not args.no_negative_check,
         auto_character_switch=not args.no_auto_char_switch,
         startup_fusion_deck_setup=False if args.no_deck_setup else None,
+        collect_missions=not args.no_mission_collect,
     )
 
     if args.gui:

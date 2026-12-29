@@ -38,7 +38,7 @@ jobs:
       - name: Validate entrypoint
         shell: pwsh
         run: |
-          python -m py_compile duel_stages.py duel_stages_gui.py tools\roi_manager.py tools\template_matcher.py tools\light_cyan_duelist_detector.py
+          python -m py_compile duel_stages.py duel_stages_gui.py import_deck.py tools\roi_manager.py tools\template_matcher.py tools\light_cyan_duelist_detector.py
           python duel_stages.py --help
 
       - name: Build executable
@@ -60,6 +60,8 @@ jobs:
           Copy-Item "auto_workflow_config.bat.example" $package -Force
           Copy-Item "requirements.txt" $package -Force
           Copy-Item "README.md" $package -Force
+          Copy-Item "skill_name_map.json" $package -Force
+          Copy-Item "ygocdb_cards.zip" $package -Force
           Copy-Item "ROI_DB" $package -Recurse -Force
           Copy-Item "tools" $package -Recurse -Force
           Get-ChildItem -LiteralPath $package -Directory -Recurse -Filter "__pycache__" | Remove-Item -Recurse -Force
