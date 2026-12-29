@@ -6,6 +6,7 @@ import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 
 data class OcrLine(
     val text: String,
@@ -30,7 +31,9 @@ class OcrEngine {
         }
         val scaleF = if (needScale) upscale.toFloat() else 1f
         return try {
-            val result = recognizer.process(InputImage.fromBitmap(inputBmp, 0)).await()
+            val result = withTimeout(10_000L) {
+                recognizer.process(InputImage.fromBitmap(inputBmp, 0)).await()
+            }
             val lines = mutableListOf<OcrLine>()
             for (block in result.textBlocks) {
                 for (line in block.lines) {

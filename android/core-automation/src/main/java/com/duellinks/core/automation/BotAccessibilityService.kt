@@ -7,17 +7,29 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Path
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import kotlin.random.Random
+
+enum class GestureOutcome {
+    COMPLETED,
+    CANCELLED,
+    REJECTED,
+    TIMEOUT,
+}
 
 /**
  * AccessibilityService providing non-root tap, swipe (with subtle natural jitter), and Unicode text injection
  * (direct ACTION_SET_TEXT with clipboard + ACTION_PASTE fallback).
  */
 class BotAccessibilityService : AccessibilityService() {
+
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -39,22 +51,38 @@ class BotAccessibilityService : AccessibilityService() {
     }
 
     suspend fun tap(x: Float, y: Float, jitterPx: Int = 3, durationMs: Long = 55L): Boolean {
+        return tapWithResult(x, y, jitterPx, durationMs) == GestureOutcome.COMPLETED
+    }
+
+    suspend fun tapWithResult(x: Float, y: Float, jitterPx: Int = 3, durationMs: Long = 55L): GestureOutcome {
         val jx = if (jitterPx > 0) Random.nextInt(-jitterPx, jitterPx + 1) else 0
         val jy = if (jitterPx > 0) Random.nextInt(-jitterPx, jitterPx + 1) else 0
         val tx = (x + jx).coerceAtLeast(1f)
         val ty = (y + jy).coerceAtLeast(1f)
+        val dur = durationMs.coerceAtLeast(30L)
         val path = Path().apply { moveTo(tx, ty) }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceAtLeast(30L))
-        return dispatch(GestureDescription.Builder().addStroke(stroke).build())
+        val stroke = GestureDescription.StrokeDescription(path, 0L, dur)
+        return dispatch(GestureDescription.Builder().addStroke(stroke).build(), dur)
     }
 
     suspend fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long = 420L): Boolean {
+        return swipeWithResult(x1, y1, x2, y2, durationMs) == GestureOutcome.COMPLETED
+    }
+
+    suspend fun swipeWithResult(
+        x1: Float,
+        y1: Float,
+        x2: Float,
+        y2: Float,
+        durationMs: Long = 420L,
+    ): GestureOutcome {
+        val dur = durationMs.coerceIn(100L, 1500L)
         val path = Path().apply {
             moveTo(x1.coerceAtLeast(1f), y1.coerceAtLeast(1f))
             lineTo(x2.coerceAtLeast(1f), y2.coerceAtLeast(1f))
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(100L, 1500L))
-        return dispatch(GestureDescription.Builder().addStroke(stroke).build())
+        val stroke = GestureDescription.StrokeDescription(path, 0L, dur)
+        return dispatch(GestureDescription.Builder().addStroke(stroke).build(), dur)
     }
 
     /**
@@ -115,25 +143,49 @@ class BotAccessibilityService : AccessibilityService() {
         return null
     }
 
-    private suspend fun dispatch(gesture: GestureDescription): Boolean =
-        suspendCancellableCoroutine { cont ->
-            val accepted = dispatchGesture(
-                gesture,
-                object : GestureResultCallback() {
-                    override fun onCompleted(gestureDescription: GestureDescription?) {
-                        if (cont.isActive) cont.resume(true)
-                    }
+    private suspend fun dispatch(gesture: GestureDescription, expectedDurationMs: Long): GestureOutcome {
+        val timeoutMs = (expectedDurationMs + 2500L).coerceAtLeast(3000L)
+        val outcome = withTimeoutOrNull(timeoutMs) {
+            suspendCancellableCoroutine<GestureOutcome> { cont ->
+                val runnable = Runnable {
+                    if (!cont.isActive) return@Runnable
+                    try {
+                        val accepted = dispatchGesture(
+                            gesture,
+                            object : GestureResultCallback() {
+                                override fun onCompleted(gestureDescription: GestureDescription?) {
+                                    if (cont.isActive) cont.resume(GestureOutcome.COMPLETED)
+                                }
 
-                    override fun onCancelled(gestureDescription: GestureDescription?) {
-                        if (cont.isActive) cont.resume(false)
+                                override fun onCancelled(gestureDescription: GestureDescription?) {
+                                    if (cont.isActive) cont.resume(GestureOutcome.CANCELLED)
+                                }
+                            },
+                            mainHandler,
+                        )
+                        if (!accepted && cont.isActive) {
+                            cont.resume(GestureOutcome.REJECTED)
+                        }
+                    } catch (_: Throwable) {
+                        if (cont.isActive) cont.resume(GestureOutcome.REJECTED)
                     }
-                },
-                null,
-            )
-            if (!accepted && cont.isActive) {
-                cont.resume(false)
+                }
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    runnable.run()
+                } else if (!mainHandler.post(runnable) && cont.isActive) {
+                    cont.resume(GestureOutcome.REJECTED)
+                }
             }
+        } ?: GestureOutcome.TIMEOUT
+
+        when (outcome) {
+            GestureOutcome.COMPLETED -> Unit
+            GestureOutcome.CANCELLED -> ExecutionControl.log("Accessibility", "无障碍手势被系统取消 (onCancelled)")
+            GestureOutcome.REJECTED -> ExecutionControl.log("Accessibility", "系统拒绝执行手势 (dispatchGesture=false)")
+            GestureOutcome.TIMEOUT -> ExecutionControl.log("Accessibility", "无障碍手势回调超时 (${timeoutMs}ms)，继续后续检测")
         }
+        return outcome
+    }
 
     companion object {
         @Volatile

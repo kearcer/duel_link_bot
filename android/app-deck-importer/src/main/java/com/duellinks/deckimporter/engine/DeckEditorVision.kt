@@ -88,8 +88,9 @@ class DeckEditorVision(private val rt: AutomationRuntime) {
     }
 
     suspend fun isMainPage(screen: Bitmap): Boolean {
-        val txt = rt.ocrCompactBase(screen, 0, 1080, 720, 1260, upscale = 1)
-        val hits = listOf("任务", "卡组", "角色", "主页", "传送门", "竞技场").count { it in txt }
+        val txt = rt.ocrCompactBase(screen, 0, 1060, 720, 1280, upscale = 1)
+        val hits = listOf("任务", "卡组", "角色", "主页", "传送门", "竞技场", "商店", "工作室", "关卡", "WORLD")
+            .count { it in txt }
         if (hits >= 2) return true
         // Fallback: check top world switch pill on main page
         val topTxt = rt.ocrCompactBase(screen, 0, 0, 720, 220, upscale = 1)

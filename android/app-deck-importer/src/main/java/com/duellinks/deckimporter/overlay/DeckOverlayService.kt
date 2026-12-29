@@ -154,7 +154,10 @@ class DeckOverlayService : Service() {
         btnStop = bStop
 
         val bClose = makeSmallBtn("关闭", "#34465C") {
-            ExecutionControl.requestStop()
+            if (ExecutionControl.snapshot.value.running) {
+                ExecutionControl.requestStop()
+                importJob?.cancel(kotlinx.coroutines.CancellationException("用户关闭悬浮窗"))
+            }
             stopSelf()
         }
 
@@ -409,7 +412,9 @@ class DeckOverlayService : Service() {
     }
 
     override fun onDestroy() {
-        ExecutionControl.requestStop()
+        if (ExecutionControl.snapshot.value.running) {
+            ExecutionControl.requestStop()
+        }
         importJob?.cancel()
         scope.cancel()
         dismissOccupiedDialog()

@@ -66,14 +66,24 @@ class CharacterNavigator(
             ExecutionControl.checkControl()
             cur = rt.captureScreen()
             try {
-                if (vision.isCharacterScreen(cur)) return
+                if (vision.isCharacterScreen(cur)) {
+                    ExecutionControl.log("Nav", "第 ${step + 1} 步已位于角色界面")
+                    return
+                }
                 if (vision.isMainPage(cur)) {
+                    ExecutionControl.log("Nav", "第 ${step + 1} 步检测到游戏主界面")
                     onMain = true
                     break
                 }
-                if (vision.isDeckEditorListScreen(cur)) {
+                val isDeckList = vision.isDeckEditorListScreen(cur)
+                val hasBack = vision.hasBottomBackButton(cur)
+                ExecutionControl.log(
+                    "Nav",
+                    "定位步骤 ${step + 1}/8: isDeckList=$isDeckList hasBack=$hasBack",
+                )
+                if (isDeckList) {
                     rt.tapBase(660, 1236, "返回主页(Home)", cur)
-                } else if (vision.hasBottomBackButton(cur)) {
+                } else if (hasBack) {
                     rt.tapBase(60, 1230, "返回上一级", cur)
                 } else {
                     rt.tapBase(360, 1155, "关闭弹窗", cur)
