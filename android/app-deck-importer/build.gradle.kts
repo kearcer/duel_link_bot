@@ -104,4 +104,5 @@ dependencies {
     implementation(libs.androidx.material3)
 
     testImplementation(libs.junit)
+    testImplementation("org.json:json:20240303")
 }
