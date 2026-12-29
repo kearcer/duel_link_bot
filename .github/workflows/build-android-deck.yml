@@ -119,3 +119,14 @@ jobs:
           files: |
             release-out/*.apk
             release-out/android-deck-version.json
+
+      - name: Update Rolling Latest Manifest Channel (android-deck-latest)
+        if: startsWith(github.ref, 'refs/tags/android-deck-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-deck-latest
+          name: "Android 卡组导入器 (自动更新通道)"
+          body: "最新稳定版：v${{ steps.ver.outputs.version_name }}"
+          make_latest: "false"
+          files: |
+            release-out/android-deck-version.json

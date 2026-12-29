@@ -21,7 +21,7 @@ android {
         buildConfigField(
             "String",
             "UPDATE_MANIFEST_URL",
-            "\"https://github.com/kearcer/duel_link_bot/releases/latest/download/android-deck-version.json\"",
+            "\"https://github.com/kearcer/duel_link_bot/releases/download/android-deck-latest/android-deck-version.json\"",
         )
         buildConfigField(
             "String",
