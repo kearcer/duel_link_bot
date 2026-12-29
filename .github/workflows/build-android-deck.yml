@@ -4,11 +4,6 @@ on:
   push:
     branches:
       - master
-    paths:
-      - "android/**"
-      - "ygocdb_cards.zip"
-      - "skill_name_map.json"
-      - ".github/workflows/build-android-deck.yml"
     tags:
       - "android-deck-v*"
   pull_request:
@@ -40,12 +35,15 @@ jobs:
           gradle-version: "8.10.2"
 
       - name: Decode custom release keystore (if configured in Secrets)
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
         shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          mkdir -p android/keystore
-          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > android/keystore/secret-release.jks
-          echo "ANDROID_KEYSTORE_PATH=$(pwd)/android/keystore/secret-release.jks" >> "$GITHUB_ENV"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            mkdir -p android/keystore
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/keystore/secret-release.jks
+            echo "ANDROID_KEYSTORE_PATH=$(pwd)/android/keystore/secret-release.jks" >> "$GITHUB_ENV"
+          fi
 
       - name: Compute Version Metadata
         id: ver
