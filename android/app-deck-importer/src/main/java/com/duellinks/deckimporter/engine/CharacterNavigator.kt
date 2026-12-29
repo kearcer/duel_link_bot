@@ -108,16 +108,33 @@ class CharacterNavigator(
             ExecutionControl.interruptibleDelay(700L)
             val s = rt.captureScreen()
             val ok = try { vision.isCharacterScreen(s) } finally { s.recycle() }
-            if (ok) return
+            if (ok) {
+                ExecutionControl.log("Nav", "已进入角色界面")
+                return
+            }
+            if (i == 6) {
+                val chk = rt.captureScreen()
+                val stillMain = try { vision.isMainPage(chk) } finally { chk.recycle() }
+                if (stillMain) {
+                    rt.tapBase(635, 1150, "重试打开角色界面")
+                }
+            }
         }
         throw IllegalStateException("未能打开角色界面，请确认决斗链接处于主界面或角色界面")
     }
 
     private suspend fun collectWorldPickerRows(stopAtWorld: String = ""): List<WorldEntry> {
-        var scr = rt.captureScreen()
-        val alreadyOpen = try { vision.isWorldPickerOpen(scr) } finally { scr.recycle() }
+        val scr = rt.captureScreen()
+        val alreadyOpen: Boolean
+        val headerY: Int
+        try {
+            alreadyOpen = vision.isWorldPickerOpen(scr)
+            headerY = if (!alreadyOpen) (vision.findCharacterHeaderY(scr) ?: 75) else 75
+        } finally {
+            scr.recycle()
+        }
         if (!alreadyOpen) {
-            rt.tapBase(135, 75, "打开世界选择(更换系列)")
+            rt.tapBase(135, headerY, "打开世界选择(更换系列)")
             var opened = false
             for (i in 0 until 10) {
                 ExecutionControl.interruptibleDelay(700L)
@@ -321,7 +338,9 @@ class CharacterNavigator(
     private suspend fun openCharacterDeckSlot(slotIndex: Int, charLabel: String): String {
         if (slotIndex !in 1..12) throw IllegalArgumentException("卡组槽位号需为 1~12")
         ExecutionControl.updateStatus("打开 $charLabel 第 $slotIndex 个卡组")
-        rt.tapBase(290, 68, "打开[$charLabel]卡组编辑器")
+        val curChar = rt.captureScreen()
+        val headerY = try { vision.findCharacterHeaderY(curChar) ?: 68 } finally { curChar.recycle() }
+        rt.tapBase(290, headerY, "打开[$charLabel]卡组编辑器")
 
         var editorScreen: Bitmap? = null
         for (i in 0 until 15) {

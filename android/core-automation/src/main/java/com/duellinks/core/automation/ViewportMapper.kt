@@ -79,6 +79,7 @@ object ViewportMapper {
         screenWidth: Int,
         screenHeight: Int,
         rowMaxLuminance: FloatArray,
+        safeTopInsetPx: Int = 0,
     ): ViewportRect {
         if (rowMaxLuminance.size != screenHeight || screenHeight <= 100) {
             return computeDefault(screenWidth, screenHeight)
@@ -98,8 +99,13 @@ object ViewportMapper {
         if (detectedH in (expected9x16H * 0.90).roundToInt()..(expected9x16H * 1.12).roundToInt()) {
             return ViewportRect(0, firstBright, screenWidth, detectedH)
         }
-        // If Duel Links renders edge-to-edge on a tall screen (no black bars), map whole active area
+        // If Duel Links renders edge-to-edge on a tall screen (no black bars), map active area below top cutout/status bar
         if (firstBright < screenHeight * 0.04 && (screenHeight - 1 - lastBright) < screenHeight * 0.04) {
+            val actualAspect = screenWidth.toFloat() / screenHeight.toFloat()
+            val validTopInset = safeTopInsetPx.coerceIn(0, screenHeight / 8)
+            if (actualAspect < ViewportRect.BASE_ASPECT - 0.03f && validTopInset > 0) {
+                return ViewportRect(0, validTopInset, screenWidth, screenHeight - validTopInset)
+            }
             return ViewportRect(0, 0, screenWidth, screenHeight)
         }
         return computeDefault(screenWidth, screenHeight)

@@ -20,6 +20,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.util.DisplayMetrics
+import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.delay
@@ -43,6 +44,10 @@ class ScreenCaptureService : Service() {
     private var screenWidth = 1080
     private var screenHeight = 2400
     private var screenDpi = 420
+
+    @Volatile
+    var topSafeInsetPx: Int = 0
+        private set
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -91,6 +96,18 @@ class ScreenCaptureService : Service() {
         screenWidth = dm.widthPixels.coerceAtLeast(360)
         screenHeight = dm.heightPixels.coerceAtLeast(640)
         screenDpi = dm.densityDpi.coerceAtLeast(160)
+        topSafeInsetPx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val insets = wm.currentWindowMetrics.windowInsets
+                val cutout = insets.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout()).top
+                val status = insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
+                maxOf(cutout, status).coerceIn(0, screenHeight / 8)
+            } catch (_: Throwable) {
+                0
+            }
+        } else {
+            0
+        }
 
         val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val proj = mgr.getMediaProjection(resultCode, data) ?: return
@@ -161,7 +178,7 @@ class ScreenCaptureService : Service() {
             null,
             handler,
         )
-        ExecutionControl.log("Capture", "录屏服务已就绪 (${screenWidth}x${screenHeight})")
+        ExecutionControl.log("Capture", "录屏服务已就绪 (${screenWidth}x${screenHeight}, topInset=$topSafeInsetPx)")
     }
 
     suspend fun captureBitmapCopy(timeoutMs: Long = 2500L): Bitmap {

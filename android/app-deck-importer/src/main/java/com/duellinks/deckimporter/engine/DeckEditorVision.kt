@@ -72,19 +72,33 @@ class DeckEditorVision(private val rt: AutomationRuntime) {
         }
     }
 
+    suspend fun findCharacterHeaderY(screen: Bitmap): Int? {
+        val lines = rt.ocrLinesBase(screen, 0, 20, 340, 220, upscale = 1)
+        val hit = lines.firstOrNull { line ->
+            val compact = line.text.replace(" ", "")
+            "更换系列" in compact || "更換系列" in compact || "更换" in compact && "系列" in compact
+        }
+        return hit?.centerY?.toInt()
+    }
+
     suspend fun isCharacterScreen(screen: Bitmap): Boolean {
         if (!hasBottomBackButton(screen) || isWorldPickerOpen(screen)) return false
+        if (isDeckEditorListScreen(screen) || isSingleDeckEditor(screen)) return false
+
+        // Primary: OCR top-left "更换系列" button (works on all aspect ratios & notch heights)
+        if (findCharacterHeaderY(screen) != null) return true
+
+        // Fallback: pixel heuristic across wider top band (9:16 and 20:9)
         val vp = rt.requireViewport(screen)
-        val topPill = PixelUtils.cropBaseBox(screen, vp, 90, 45, 235, 90)
+        val topPill = PixelUtils.cropBaseBox(screen, vp, 90, 45, 235, 160)
         val bottomBar = PixelUtils.cropBaseBox(screen, vp, 180, 1160, 680, 1245)
-        val ok = try {
+        return try {
             val pillBlue = PixelUtils.pixelRatio(topPill) { r, _, b -> b > 110 && r < 50 }
             pillBlue >= 0.08 && PixelUtils.spatialStdMean(bottomBar) >= 35.0
         } finally {
             topPill.recycle()
             bottomBar.recycle()
         }
-        return ok && !isDeckEditorListScreen(screen) && !isSingleDeckEditor(screen)
     }
 
     suspend fun isMainPage(screen: Bitmap): Boolean {
@@ -99,19 +113,19 @@ class DeckEditorVision(private val rt: AutomationRuntime) {
 
     fun getCharacterBannerPatch(screen: Bitmap): Bitmap {
         val vp = rt.requireViewport(screen)
-        val raw = PixelUtils.cropBaseBox(screen, vp, 15, 130, 400, 270)
+        val raw = PixelUtils.cropBaseBox(screen, vp, 15, 130, 400, 340)
         return Bitmap.createScaledBitmap(raw, 192, 70, true).also {
             if (it !== raw) raw.recycle()
         }
     }
 
     suspend fun readCharacterBannerText(screen: Bitmap): String {
-        val txt = rt.ocrCompactBase(screen, 15, 125, 470, 240, upscale = 1)
+        val txt = rt.ocrCompactBase(screen, 15, 125, 470, 390, upscale = 1)
         return txt.ifBlank { "未知角色" }
     }
 
     suspend fun readCharacterBioText(screen: Bitmap): String {
-        return rt.ocrCompactBase(screen, 10, 440, 430, 740, upscale = 1)
+        return rt.ocrCompactBase(screen, 10, 420, 440, 820, upscale = 1)
     }
 
     suspend fun readDeckCounts(screen: Bitmap): Pair<Int?, Int?> {

@@ -38,7 +38,7 @@ class AutomationRuntime(
                 ViewportMapper.computeDefault(bmp.width, bmp.height, manualTopInsetPx, manualBottomInsetPx)
             } else {
                 val lum = PixelUtils.sampleRowMaxLuminance(bmp)
-                ViewportMapper.detectFromRowLuminance(bmp.width, bmp.height, lum)
+                ViewportMapper.detectFromRowLuminance(bmp.width, bmp.height, lum, svc.topSafeInsetPx)
             }
             val vp = viewport!!
             ExecutionControl.log(

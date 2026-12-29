@@ -169,15 +169,15 @@ class DeckOverlayService : Service() {
         container.addView(btnRow)
 
         val params = WindowManager.LayoutParams(
-            dp(265),
+            dp(215),
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = dp(12)
-            y = dp(76)
+            gravity = Gravity.TOP or Gravity.END
+            x = dp(6)
+            y = dp(4)
         }
 
         // Allow dragging the floating bar by its header
@@ -188,8 +188,8 @@ class DeckOverlayService : Service() {
                     downX = ev.rawX; downY = ev.rawY; initX = params.x; initY = params.y; true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    params.x = initX + (ev.rawX - downX).toInt()
-                    params.y = initY + (ev.rawY - downY).toInt()
+                    params.x = (initX - (ev.rawX - downX).toInt()).coerceAtLeast(0)
+                    params.y = (initY + (ev.rawY - downY).toInt()).coerceAtLeast(0)
                     try { wm.updateViewLayout(container, params) } catch (_: Exception) {}
                     true
                 }

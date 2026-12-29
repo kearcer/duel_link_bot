@@ -33,4 +33,15 @@ class ViewportMapperTest {
         assertEquals(1080, vp.width)
         assertEquals(1920, vp.height)
     }
+
+    @Test
+    fun detectFromRowLuminanceAppliesTopCutoutOnEdgeToEdge20x9() {
+        val h = 3200
+        val lum = FloatArray(h) { 80f }
+        val vp = ViewportMapper.detectFromRowLuminance(1440, h, lum, safeTopInsetPx = 128)
+        assertEquals(0, vp.left)
+        assertEquals(128, vp.top)
+        assertEquals(1440, vp.width)
+        assertEquals(3072, vp.height)
+    }
 }
