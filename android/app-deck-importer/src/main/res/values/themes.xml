@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.DeckImporter" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#121A24</item>
+        <item name="android:navigationBarColor">#121A24</item>
+    </style>
+</resources>

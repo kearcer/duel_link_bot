@@ -1,0 +1,4 @@
+<paths>
+    <cache-path name="apk_updates" path="updates/" />
+    <files-path name="hot_assets" path="hot_assets/" />
+</paths>

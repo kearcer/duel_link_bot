@@ -1,0 +1,123 @@
+name: Build Android Deck Importer APK
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - "android/**"
+      - "ygocdb_cards.zip"
+      - "skill_name_map.json"
+      - ".github/workflows/build-android-deck.yml"
+    tags:
+      - "android-deck-v*"
+  pull_request:
+    paths:
+      - "android/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-deck-importer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Decode custom release keystore (if configured in Secrets)
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        shell: bash
+        run: |
+          mkdir -p android/keystore
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > android/keystore/secret-release.jks
+          echo "ANDROID_KEYSTORE_PATH=$(pwd)/android/keystore/secret-release.jks" >> "$GITHUB_ENV"
+
+      - name: Compute Version Metadata
+        id: ver
+        shell: bash
+        run: |
+          REF_NAME="${GITHUB_REF_NAME}"
+          if [[ "$REF_NAME" == android-deck-v* ]]; then
+            VER_NAME="${REF_NAME#android-deck-v}"
+            # Convert semver X.Y.Z -> X*10000 + Y*100 + Z
+            IFS='.' read -r MAJ MIN PAT <<< "${VER_NAME%%-*}"
+            VER_CODE=$(( ${MAJ:-1} * 10000 + ${MIN:-0} * 100 + ${PAT:-0} ))
+          else
+            VER_NAME="1.0.0-ci.${GITHUB_RUN_NUMBER}"
+            VER_CODE=$(( 10000 + GITHUB_RUN_NUMBER ))
+          fi
+          echo "version_name=${VER_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VER_CODE}" >> "$GITHUB_OUTPUT"
+
+      - name: Run JVM Unit Tests
+        working-directory: android
+        run: gradle :core-automation:testDebugUnitTest :core-updater:testDebugUnitTest :app-deck-importer:testDebugUnitTest --stacktrace
+
+      - name: Build Signed Release APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          gradle :app-deck-importer:assembleRelease \
+            -PversionCode=${{ steps.ver.outputs.version_code }} \
+            -PversionName=${{ steps.ver.outputs.version_name }} \
+            --stacktrace
+
+      - name: Package APK & In-App Updater Manifest
+        shell: bash
+        run: |
+          mkdir -p release-out
+          APK_SRC="android/app-deck-importer/build/outputs/apk/release/app-deck-importer-release.apk"
+          APK_DST="release-out/duel-links-deck-importer-v${{ steps.ver.outputs.version_name }}.apk"
+          cp "$APK_SRC" "$APK_DST"
+          SHA256=$(sha256sum "$APK_DST" | awk '{print $1}')
+          CARDS_SHA=$(sha256sum ygocdb_cards.zip | awk '{print $1}')
+
+          TAG_NAME="${GITHUB_REF_NAME}"
+          APK_BASENAME=$(basename "$APK_DST")
+          cat > release-out/android-deck-version.json <<EOF
+          {
+            "appId": "com.duellinks.deckimporter",
+            "versionCode": ${{ steps.ver.outputs.version_code }},
+            "versionName": "${{ steps.ver.outputs.version_name }}",
+            "apkUrl": "https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/${APK_BASENAME}",
+            "sha256": "${SHA256}",
+            "changelog": "Duel Links 卡组导入器 v${{ steps.ver.outputs.version_name }}：支持 DLM 网址 / YDKE / .ydk / Konami 官方链接、人物与第 N 个卡组定位、悬浮窗占用提醒及三种覆盖策略。",
+            "cardsDbUrl": "https://raw.githubusercontent.com/${{ github.repository }}/master/ygocdb_cards.zip",
+            "cardsDbSha256": "${CARDS_SHA}",
+            "skillMapUrl": "https://raw.githubusercontent.com/${{ github.repository }}/master/skill_name_map.json"
+          }
+          EOF
+          cat release-out/android-deck-version.json
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: duel-links-deck-importer-${{ steps.ver.outputs.version_name }}
+          path: release-out/*
+
+      - name: Publish GitHub Release (on android-deck-v* tags)
+        if: startsWith(github.ref, 'refs/tags/android-deck-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Android 卡组导入器 v${{ steps.ver.outputs.version_name }}"
+          files: |
+            release-out/*.apk
+            release-out/android-deck-version.json

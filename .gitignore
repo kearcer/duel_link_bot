@@ -11,3 +11,8 @@ package/
 auto_workflow_config.bat
 ui_config.json
 ydke_card_cache.json
+android/.gradle/
+android/local.properties
+android/**/build/
+android/app-deck-importer/src/main/assets/
+android/keystore/secret-release.jks
